@@ -27,6 +27,19 @@ lives under it.
 
 ---
 
+## 📦 What it includes
+
+| | What | What it does |
+|---|---|---|
+| 🏠 | `index.html` | The page: a card per site, with Vercel Web Analytics and Speed Insights |
+| 🎨 | `styles.css` | The look: the grid of cards, dark and light |
+| 🌗 | `main.js` | Theme, language and every text in English and Spanish |
+| 🧭 | `nav.js` | The `<moilolon-nav>` site switcher that the other sites load |
+| 🖼️ | `assets/` | The cover, icon and social preview, drawn by `draw-images.ps1` |
+| 🤖 | `.github/` | Checks on every pull request, a monthly link check and Dependabot |
+
+---
+
 ## 🧭 How it works
 
 - **No build and no dependencies.** What is on `main` is the site; Vercel serves the
@@ -39,6 +52,17 @@ lives under it.
   reaches all of them with nothing to publish there.
 - **Adding a site** is a card in `index.html`, its texts in `main.js` and its entry in
   `nav.js`.
+
+---
+
+## ⚙️ Configuration
+
+| Setting | Where | What it is |
+|---|---|---|
+| `moilolon-theme` | Cookie of `.moilolon.com` | `light` or `dark`, shared with the other sites |
+| `moilolon-lang` | Cookie of `.moilolon.com` | `en` or `es`, shared with the other sites |
+| Browser storage | Local storage | The same two choices, used when the cookie is not available (locally) |
+| Python | Getting started | Only to serve the files locally; the site itself needs nothing |
 
 ---
 
