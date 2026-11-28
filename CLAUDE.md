@@ -43,12 +43,12 @@ colour is inherited and the panel follows the page's `color-scheme`; `--moilolon
 
 ## Git
 
-- **Commits:** English, imperative, sentence case, one line of at most 72 characters with no
-  prefix and no trailing period (`Centre the content vertically`). A body only when the why is
-  not obvious: a blank line, then lines wrapped at 72. No `Co-Authored-By` or other attribution.
-- **Branches:** `<type>/<short-description>`, lowercase kebab-case, off `main`. Types: `feature`,
-  `bugfix`, `docs`, `style`, `refactor`, `chore`.
-- **Pull requests:** title like a commit; body with *What changes*, *Why* and *How to check it*;
+- **Commits:** conventional, `type(scope): description` (the scope is optional), imperative and
+  lowercase, one line of at most 72 characters with no trailing period (`fix(layout): centre the content vertically`).
+  Types: `feature`, `bugfix`, `hotfix`, `refactor`, `docs`, `style`, `test`, `chore`. A body only when the why is not obvious: a blank line, then lines wrapped at
+  72. No `Co-Authored-By` or other attribution.
+- **Branches:** `<type>/<short-description>`, lowercase kebab-case, off `main`, with the same types.
+- **Pull requests:** title `type: Description`; body with *What changes*, *Why* and *How to check it*;
   assigned to `moilolon` (the labeler workflow does it if missing, and Dependabot's come assigned).
   A change to `nav.js` reaches every site under the domain: say so in the body. Merged by
   squash, with the PR title and body as the commit.
