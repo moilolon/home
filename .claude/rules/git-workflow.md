@@ -51,3 +51,4 @@ type(scope): description
 ## This repo
 
 - A change to `nav.js` reaches every site under the domain: say so in the pull request body.
+- `links` (`.github/workflows/links.yml`) must be green too on the pull requests it runs on.
