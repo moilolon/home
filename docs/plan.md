@@ -7,42 +7,47 @@ it. What is built is what `main` holds; this file is the plan for the rest.
 
 ## 1. Ground rules
 
-1. The page is static: no build step, no framework and no dependency. What `main` holds is what
-   Vercel serves.
-2. `nav.js` is loaded by every site under the domain. Its tag, its attribute and its CSS
-   variables (`CLAUDE.md`, *`nav.js`*) do not change without a phase for the sites that use it.
-3. Every text is in English and Spanish (`main.js`).
-4. Theme and language live in the domain cookies every site shares: their names and their values
-   stay.
+1. The page is static: no build step, no framework and no package. Vercel serves the files of
+   `main` as they are and adds Web Analytics and Speed Insights.
+2. `nav.js` is loaded by every site under the domain (`CLAUDE.md`, *`nav.js`*). Changing its tag,
+   its attribute or its CSS variables changes those sites, which are outside this repository: it
+   waits for the owner by the common rule (`.claude/rules/orchestration.md`).
+3. Every text the page shows is in English and Spanish (`main.js`; the switcher's label, in
+   `nav.js`).
+4. Theme and language live in the domain cookies every site reads and writes (`CLAUDE.md`,
+   *Structure*). Changing their names or their values changes those sites, which are outside this
+   repository: it waits for the owner by the same rule.
 5. Git as `.claude/rules/git-workflow.md` says.
 
 ## 2. What the environment allows
 
 A phase that finds one of these facts wrong, or a new one, corrects this list in its pull request.
 
-- Vercel serves `main` as it is and deploys a preview of every pull request.
-- The other sites load `https://moilolon.com/nav.js` when they run: a change to it reaches them
-  with the merge, with no release of theirs.
-- Vercel's bot checkpoint answers 429 to GitHub's runners on the moilolon.com sites, so the link
-  check counts that as an answer.
+- Vercel deploys a preview of every pull request.
+- How a change to `nav.js` reaches the other sites: `CLAUDE.md`, *`nav.js`*, and
+  `.claude/rules/git-workflow.md`, *This repo*.
+- Why the link check counts a 429 as an answer: `CLAUDE.md`, *Structure*.
 
 ## 3. Shape
 
 Where everything is: `CLAUDE.md`, *Structure*. A phase that adds a site adds its card
 (`index.html`), its texts (`main.js`) and its entry in `SITES` (`nav.js`): lines added to shared
 files, so two such phases conflict only there and both are kept. A phase that rewrites `nav.js` or
-`styles.css` says so in its **Files** and runs alone.
+`styles.css` rewrites a shared file: `.claude/rules/orchestration.md`, *A phase*, says what that
+asks of it.
 
 ## 4. How a phase is proven and merged
 
 The roles, what a phase is and what waits for the owner are in `.claude/rules/orchestration.md`.
 In this repo:
 
-- **Checks:** the jobs `checks` and `links` (`CLAUDE.md`, *Structure*).
+- **Checks:** the job `checks`, on every pull request, and the job `links`, only on a pull
+  request that touches `index.html`, `nav.js`, `README.md` or `links.yml` (`CLAUDE.md`,
+  *Structure*).
 - **Proof:** the preview Vercel deploys for the pull request, opened in both themes and both
   languages by whoever built it.
-- **Waits for the owner**, beyond the common rule: any change to what `nav.js` shows or accepts,
-  since it reaches every site.
+- **Waits for the owner:** nothing beyond the common rule. A change to what `nav.js` shows or
+  accepts is said in the pull request body (`.claude/rules/git-workflow.md`, *This repo*).
 
 ## 5. Spikes
 

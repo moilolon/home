@@ -11,8 +11,9 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
 ## Structure
 
 - `index.html` (the page, a `<a class="card">` per site; `half` and `tall` set how much of the
-  grid it takes), `styles.css`, `main.js` (theme, language and every text, once per language,
-  asked for with `data-i18n`), `nav.js`, `favicon.svg`.
+  grid it takes), `styles.css`, `main.js` (theme, language and the texts the page shows, once
+  per language, asked for with `data-i18n`; the switcher's label is in `nav.js`, and the
+  `<title>` and the meta descriptions are in English only), `nav.js`, `favicon.svg`.
 - Theme and language are kept in the domain cookies `moilolon-theme` (`light`, `dark`) and
   `moilolon-lang` (`en`, `es`); every site reads them before its own saved settings and writes
   them on a change.
