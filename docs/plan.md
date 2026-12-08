@@ -9,12 +9,14 @@ it. What is built is what `main` holds; this file is the plan for the rest.
 
 1. The page is static: no build step, no framework and no package. Vercel serves the files of
    `main` as they are and adds Web Analytics and Speed Insights.
-2. `nav.js` is loaded by every site under the domain. Its tag, its attribute and its CSS
-   variables (`CLAUDE.md`, *`nav.js`*) do not change without a phase for the sites that use it.
+2. `nav.js` is loaded by every site under the domain (`CLAUDE.md`, *`nav.js`*). Changing its tag,
+   its attribute or its CSS variables changes those sites, which are outside this repository: it
+   waits for the owner by the common rule (`.claude/rules/orchestration.md`).
 3. Every text the page shows is in English and Spanish (`main.js`; the switcher's label, in
    `nav.js`).
-4. Theme and language live in the domain cookies every site shares: their names and their values
-   stay.
+4. Theme and language live in the domain cookies every site reads and writes (`CLAUDE.md`,
+   *Structure*). Changing their names or their values changes those sites, which are outside this
+   repository: it waits for the owner by the same rule.
 5. Git as `.claude/rules/git-workflow.md` says.
 
 ## 2. What the environment allows
@@ -39,11 +41,13 @@ asks of it.
 The roles, what a phase is and what waits for the owner are in `.claude/rules/orchestration.md`.
 In this repo:
 
-- **Checks:** the jobs `checks` and `links` (`CLAUDE.md`, *Structure*).
+- **Checks:** the job `checks`, on every pull request, and the job `links`, only on a pull
+  request that touches `index.html`, `nav.js`, `README.md` or `links.yml` (`CLAUDE.md`,
+  *Structure*).
 - **Proof:** the preview Vercel deploys for the pull request, opened in both themes and both
   languages by whoever built it.
-- **Waits for the owner**, beyond the common rule: any change to what `nav.js` shows or accepts,
-  since it reaches every site.
+- **Waits for the owner:** nothing beyond the common rule. A change to what `nav.js` shows or
+  accepts is said in the pull request body (`.claude/rules/git-workflow.md`, *This repo*).
 
 ## 5. Spikes
 
