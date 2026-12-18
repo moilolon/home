@@ -29,19 +29,18 @@ lives under it.
 
 ## 🖼️ A look
 
-The page with its two cards, in the system's theme, as the browser shows it (here in Spanish,
-the browser's language when the captures were taken).
+The page with its two cards, in the system's theme.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/page-dark.png">
-  <img src="assets/screenshots/page-light.png" alt="The home page in a wide window: the site switcher and the language and theme buttons on top, the name ~/moilolon in large letters, and two cards below, Portfolio and Dashboards, each with a small drawing, its address and a line of text in Spanish" width="820">
+  <img src="assets/screenshots/page-light.png" alt="The home page: the site switcher and the language and theme buttons on top, the name ~/moilolon in large letters, and two cards below, Portfolio and Dashboards, each with a small drawing, its address and a line of text" width="820">
 </picture>
 
-In a narrow window the same page keeps the two cards side by side and the controls on top.
+The site switcher open, with the three sites under the domain.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/narrow-dark.png">
-  <img src="assets/screenshots/narrow-light.png" alt="The top of the home page in a narrow window, zoomed in: the switcher and the language and theme buttons, the name ~/moilolon and the first row of the Portfolio and Dashboards cards" width="820">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/switcher-dark.png">
+  <img src="assets/screenshots/switcher-light.png" alt="The home page with the site switcher open under the name in the corner: moilolon, Portfolio and Dashboards, each with its address, and a dot on the current site" width="820">
 </picture>
 
 ---
