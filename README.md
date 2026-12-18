@@ -27,6 +27,25 @@ lives under it.
 
 ---
 
+## 🖼️ A look
+
+The page with its two cards, in the system's theme, as the browser shows it (here in Spanish,
+the browser's language when the captures were taken).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/page-dark.png">
+  <img src="assets/screenshots/page-light.png" alt="The home page in a wide window: the site switcher and the language and theme buttons on top, the name ~/moilolon in large letters, and two cards below, Portfolio and Dashboards, each with a small drawing, its address and a line of text in Spanish" width="820">
+</picture>
+
+In a narrow window the same page keeps the two cards side by side and the controls on top.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/narrow-dark.png">
+  <img src="assets/screenshots/narrow-light.png" alt="The top of the home page in a narrow window, zoomed in: the switcher and the language and theme buttons, the name ~/moilolon and the first row of the Portfolio and Dashboards cards" width="820">
+</picture>
+
+---
+
 ## 📦 What it includes
 
 | | What | What it does |
@@ -35,7 +54,7 @@ lives under it.
 | 🎨 | `styles.css` | The look: the grid of cards, dark and light |
 | 🌗 | `main.js` | Theme, language and every text in English and Spanish |
 | 🧭 | `nav.js` | The `<moilolon-nav>` site switcher that the other sites load |
-| 🖼️ | `assets/` | The cover, icon and social preview, drawn by `draw-images.ps1` |
+| 🖼️ | `assets/` | The cover, icon and social preview, drawn by `draw-images.ps1`, and the captures of the page in `screenshots/` |
 | 🤖 | `.github/` | Checks on every pull request, a monthly link check and Dependabot |
 
 ---

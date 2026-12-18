@@ -17,9 +17,17 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
 - Theme and language are kept in the domain cookies `moilolon-theme` (`light`, `dark`) and
   `moilolon-lang` (`en`, `es`); every site reads them before its own saved settings and writes
   them on a change.
-- `assets/draw-images.ps1` (`powershell -NoProfile -File assets/draw-images.ps1`) draws, from
-  shapes, the README cover (`cover.png`), the icon (`icon.png`, also the project's icon in
-  Orca) and the GitHub social preview (`social-preview.png`, uploaded by hand in Settings); redraw it when what it shows changes.
+- `assets/screenshots.json` says how `node C:/Developer/PERSONAL/workbench/capture.js . --apply`
+  takes the captures of the page (the folder served as it is, Chrome without a window): `cover.png`
+  (narrow, dark) and the README's `page-` and `narrow-` pairs, `-light` and `-dark`, in
+  `assets/screenshots/`. They follow the system theme and the browser's language (Spanish here), as
+  no cookie is set; `capture.js` cannot click, so the open switcher is not captured. Take them again
+  when the page changes.
+- `assets/draw-images.ps1` (`powershell -NoProfile -File assets/draw-images.ps1`) draws the README
+  cover (`cover.png`: the capture `assets/screenshots/cover.png` inside the window, with
+  `Draw-Screenshot`), the icon (`icon.png`, also the project's icon in Orca) and the GitHub social
+  preview (`social-preview.png`, uploaded by hand in Settings); take the captures again first, then
+  redraw it when what it shows changes.
 - **Adding a site:** its card in `index.html`, its texts in `main.js` and its entry in the
   `SITES` list of `nav.js`.
 - `.github/workflows/checks.yml` (job `checks`, the status the `main` ruleset requires) runs on
