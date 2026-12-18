@@ -17,7 +17,8 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
 - Theme and language are kept in the domain cookies `moilolon-theme` (`light`, `dark`) and
   `moilolon-lang` (`en`, `es`); every site reads them before its own saved settings and writes
   them on a change.
-- `assets/screenshots.json` says how `node C:/Developer/PERSONAL/workbench/capture.js . --apply`
+- `assets/screenshots.json` says how `capture.js` of the moilolon/workbench repo
+  (`node capture.js <this folder> --apply`, run from workbench's checkout)
   takes the captures of the page (the folder served as it is, Chrome without a window, in English):
   `cover.png` (narrow, dark) and the README's `page-` and `switcher-` pairs, `-light` and `-dark`
   (the second with the `<moilolon-nav>` switcher open, by `click`), in `assets/screenshots/`. Take
