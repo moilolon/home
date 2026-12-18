@@ -27,6 +27,24 @@ lives under it.
 
 ---
 
+## 🖼️ A look
+
+The page with its two cards, in the system's theme.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/page-dark.png">
+  <img src="assets/screenshots/page-light.png" alt="The home page: the site switcher and the language and theme buttons on top, the name ~/moilolon in large letters, and two cards below, Portfolio and Dashboards, each with a small drawing, its address and a line of text" width="820">
+</picture>
+
+The site switcher open, with the three sites under the domain.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/switcher-dark.png">
+  <img src="assets/screenshots/switcher-light.png" alt="The home page with the site switcher open under the name in the corner: moilolon, Portfolio and Dashboards, each with its address, and a dot on the current site" width="820">
+</picture>
+
+---
+
 ## 📦 What it includes
 
 | | What | What it does |
@@ -35,7 +53,7 @@ lives under it.
 | 🎨 | `styles.css` | The look: the grid of cards, dark and light |
 | 🌗 | `main.js` | Theme, language and every text in English and Spanish |
 | 🧭 | `nav.js` | The `<moilolon-nav>` site switcher that the other sites load |
-| 🖼️ | `assets/` | The cover, icon and social preview, drawn by `draw-images.ps1` |
+| 🖼️ | `assets/` | The cover, icon and social preview, drawn by `draw-images.ps1`, and the captures of the page in `screenshots/` |
 | 🤖 | `.github/` | Checks on every pull request, a monthly link check and Dependabot |
 
 ---

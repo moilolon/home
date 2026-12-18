@@ -1,0 +1,11 @@
+{
+  "serve": { "dir": "." },
+  "lang": "en",
+  "captures": [
+    { "name": "cover.png", "path": "/", "width": 520, "height": 700, "scale": 2, "theme": "dark", "wait": { "selector": "moilolon-nav", "ms": 1500 } },
+    { "name": "page-light.png", "path": "/", "width": 1600, "height": 1000, "theme": "light", "wait": { "selector": "moilolon-nav", "ms": 1500 } },
+    { "name": "page-dark.png", "path": "/", "width": 1600, "height": 1000, "theme": "dark", "wait": { "selector": "moilolon-nav", "ms": 1500 } },
+    { "name": "switcher-light.png", "path": "/", "width": 1600, "height": 1000, "theme": "light", "click": "moilolon-nav", "wait": { "ms": 1000 } },
+    { "name": "switcher-dark.png", "path": "/", "width": 1600, "height": 1000, "theme": "dark", "click": "moilolon-nav", "wait": { "ms": 1000 } }
+  ]
+}

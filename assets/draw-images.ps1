@@ -1,6 +1,7 @@
 ﻿# Draws the README cover (assets/cover.png, 1600x1000), the icon (assets/icon.png, 256x256, which
 # Orca shows as the project's icon) and the GitHub social preview (assets/social-preview.png,
-# 1280x640, uploaded by hand in Settings), all dark and from shapes.
+# 1280x640, uploaded by hand in Settings), all dark. The cover carries a real capture of the page
+# (assets/screenshots/cover.png): take it again with node capture.js before drawing.
 # Run from the repository root: powershell -NoProfile -File assets/draw-images.ps1
 Add-Type -AssemblyName System.Drawing
 
@@ -184,24 +185,8 @@ $cover.Glyph = {
 
 $cover.Picture = {
   param($g)
-  # The page: the switcher on top, then a card per site.
-  Fill-Rounded $g $sheet 930 176 520 700 18
-  Fill-Rounded $g (Get-Color '#8B7BFF') 960 206 150 26 13
-  Fill-Rounded $g $line 1370 206 50 26 13
-  Fill-Gradient $g (Get-Color '#065F46') (Get-Color '#10B981') 960 262 460 290 16
-  $font = New-Object System.Drawing.Font('Consolas', 34)
-  $size = $g.MeasureString('<moilolon />', $font)
-  $brush = New-Object System.Drawing.SolidBrush (Get-Color '#ECEFF4')
-  $g.DrawString('<moilolon />', $font, $brush, (1190 - $size.Width / 2), (407 - $size.Height / 2))
-  $font.Dispose(); $brush.Dispose()
-  Fill-Gradient $g (Get-Color '#1F6FEB') (Get-Color '#0B3D91') 960 576 220 270 16
-  $bars = @(0.35, 0.6, 0.45, 0.8, 0.65)
-  for ($i = 0; $i -lt $bars.Count; $i++) {
-    $h = 150 * $bars[$i]
-    Fill-Rounded $g (Get-Color '#9CC3FF') (990 + $i * 34) (800 - $h) 20 $h 5
-  }
-  Fill-Rounded $g (Get-Color '#2F3542') 1200 576 220 270 16
-  Draw-Lines $g 1224 610 172 @(0.9, 0.7, 0.8, 0.5) 30
+  # The page itself: assets/screenshots/cover.png, taken by node capture.js (assets/screenshots.json).
+  Draw-Screenshot $g
 }
 
 Save-Images $cover
