@@ -22,7 +22,9 @@ export function Controls() {
         suppressHydrationWarning
       >
         {LANGS.map((code) => (
-          <button key={code} data-lang={code} onClick={() => choose('lang', code)}>{code.toUpperCase()}</button>
+          <button key={code} data-lang={code} onClick={() => choose('lang', code)}>
+            {code.toUpperCase()}
+          </button>
         ))}
       </div>
       <button
