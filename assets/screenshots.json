@@ -1,5 +1,8 @@
 {
-  "serve": { "dir": "." },
+  "serve": {
+    "command": "npx next build --webpack && npx next start --port 3103",
+    "url": "http://localhost:3103"
+  },
   "lang": "en",
   "captures": [
     { "name": "cover.png", "path": "/", "width": 520, "height": 700, "scale": 2, "theme": "dark", "wait": { "selector": "moilolon-nav", "ms": 1500 } },

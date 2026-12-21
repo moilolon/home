@@ -2,12 +2,13 @@ name: Check the links
 
 # The links of the home page and its README still lead somewhere: the other sites under
 # moilolon.com, GitHub and the badges. Monthly, since they break from outside, and on a pull
-# request that touches a file with links. A scheduled failure comes by GitHub's email.
+# request that touches a file with links. A scheduled failure comes by GitHub's email. The page is
+# the one the build writes, so it is built first.
 on:
   schedule:
     - cron: "17 6 1 * *"
   pull_request:
-    paths: ["index.html", "nav.js", "README.md", ".github/workflows/links.yml"]
+    paths: ["src/**", "public/nav.js", "README.md", ".github/workflows/links.yml"]
   workflow_dispatch:
 
 permissions:
@@ -16,13 +17,23 @@ permissions:
 jobs:
   links:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
+      # The Node of package.json's engines
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+
       - uses: lycheeverse/lychee-action@v2
         with:
-          # localhost is the README's dev server; the font hosts only answer a stylesheet request.
+          # localhost is the README's dev server; the font hosts only answer a stylesheet request;
+          # /_next/ is the build's own files, served from the site and not from public/.
           # Vercel's bot checkpoint answers 429 to the runners on the moilolon.com sites: the site
           # is up, so 429 counts as an answer (a dead link still fails on DNS, TLS or a 404). A slow
           # host (the badges) gets 30 s and three retries before a timeout counts as a failure.
@@ -32,8 +43,9 @@ jobs:
             --timeout 30
             --max-retries 3
             --retry-wait-time 5
-            --root-dir "${{ github.workspace }}"
+            --root-dir "${{ github.workspace }}/public"
             --exclude "^https?://localhost"
             --exclude "^https://fonts\.(googleapis|gstatic)\.com/?$"
-            index.html nav.js README.md
+            --exclude "/_next/"
+            .next/server/app/index.html public/nav.js README.md
           fail: true

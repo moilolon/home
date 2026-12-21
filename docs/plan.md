@@ -7,12 +7,14 @@ it. What is built is what `main` holds; this file is the plan for the rest.
 
 ## 1. Ground rules
 
-1. The page is static: no build step, no framework and no package. Vercel serves the files of
-   `main` as they are and adds Web Analytics and Speed Insights.
+1. The page is built, and the build is all it needs: Next.js 16 (App Router, TypeScript) writes
+   it as static HTML, so no function runs when someone visits; Vercel builds `main` and adds Web
+   Analytics and Speed Insights. A route that needs a server is a decision of the plan that asks
+   for it, not of a phase.
 2. `nav.js` is loaded by every site under the domain (`CLAUDE.md`, *`nav.js`*). Changing its tag,
    its attribute or its CSS variables changes those sites, which are outside this repository: it
    waits for the owner by the common rule (`.claude/rules/orchestration.md`).
-3. Every text the page shows is in English and Spanish (`main.js`; the switcher's label, in
+3. Every text the page shows is in English and Spanish (`src/lib/strings.ts`; the switcher's label, in
    `nav.js`).
 4. Theme and language live in the domain cookies every site reads and writes (`CLAUDE.md`,
    *Structure*). Changing their names or their values changes those sites, which are outside this
@@ -23,7 +25,12 @@ it. What is built is what `main` holds; this file is the plan for the rest.
 
 A phase that finds one of these facts wrong, or a new one, corrects this list in its pull request.
 
-- Vercel deploys a preview of every pull request.
+- Vercel deploys a preview of every pull request, and builds `main` as Next.js (`vercel.json`
+  says so; the project was once "Other"). A preview can sit behind Vercel's deployment
+  protection or bot checkpoint, which answers a runner with a 429: whoever proves a phase says
+  whether they could read it, and if not, proves it with `next start` in local.
+- `public/nav.js` is served at `/nav.js` byte for byte and is outside lint: dashboard and
+  portfolio load it from production.
 - How a change to `nav.js` reaches the other sites: `CLAUDE.md`, *`nav.js`*, and
   `.claude/rules/git-workflow.md`, *This repo*.
 - Why the link check counts a 429 as an answer: `CLAUDE.md`, *Structure*.
@@ -31,9 +38,9 @@ A phase that finds one of these facts wrong, or a new one, corrects this list in
 ## 3. Shape
 
 Where everything is: `CLAUDE.md`, *Structure*. A phase that adds a site adds its card
-(`index.html`), its texts (`main.js`) and its entry in `SITES` (`nav.js`): lines added to shared
-files, so two such phases conflict only there and both are kept. A phase that rewrites `nav.js` or
-`styles.css` rewrites a shared file: `.claude/rules/orchestration.md`, *A phase*, says what that
+(`src/app/page.tsx`), its texts (`src/lib/strings.ts`) and its entry in `SITES` (`public/nav.js`): lines added to shared
+files, so two such phases conflict only there and both are kept. A phase that rewrites `public/nav.js` or
+`src/app/globals.css` rewrites a shared file: `.claude/rules/orchestration.md`, *A phase*, says what that
 asks of it.
 
 ## 4. How a phase is proven and merged
@@ -42,7 +49,7 @@ The roles, what a phase is and what waits for the owner are in `.claude/rules/or
 In this repo:
 
 - **Checks:** the job `checks`, on every pull request, and the job `links`, only on a pull
-  request that touches `index.html`, `nav.js`, `README.md` or `links.yml` (`CLAUDE.md`,
+  request that touches `src/`, `public/nav.js`, `README.md` or `links.yml` (`CLAUDE.md`,
   *Structure*).
 - **Proof:** the preview Vercel deploys for the pull request, opened in both themes and both
   languages by whoever built it.

@@ -6,7 +6,7 @@
 
 [![Open the site](https://img.shields.io/badge/Open%20the%20site-moilolon.com-8B7BFF?style=for-the-badge&logo=vercel&logoColor=white)](https://moilolon.com/)
 
-[![No build](https://img.shields.io/badge/HTML%20%C2%B7%20CSS%20%C2%B7%20JS-no%20build-E34F26?style=for-the-badge&logo=html5&logoColor=white)](#-how-it-works)
+[![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](#-how-it-works)
 [![Vercel](https://img.shields.io/badge/Hosted%20on-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://vercel.com/)
 
 <img src="assets/cover.png" alt="The site name beside a page with a card per site" width="820">
@@ -17,7 +17,7 @@
 
 ## ✨ What this is
 
-A single static page at the root of the domain. It is only a way in: a card per site that
+A single page at the root of the domain. It is only a way in: a card per site that
 lives under it.
 
 | | Site | What it is |
@@ -49,10 +49,9 @@ The site switcher open, with the three sites under the domain.
 
 | | What | What it does |
 |---|---|---|
-| 🏠 | `index.html` | The page: a card per site, with Vercel Web Analytics and Speed Insights |
-| 🎨 | `styles.css` | The look: the grid of cards, dark and light |
-| 🌗 | `main.js` | Theme, language and every text in English and Spanish |
-| 🧭 | `nav.js` | The `<moilolon-nav>` site switcher that the other sites load |
+| 🏠 | `src/app/` | The page: a card per site, with Vercel Web Analytics and Speed Insights, and its look, dark and light |
+| 🌗 | `src/lib/` | Theme, language and every text in English and Spanish |
+| 🧭 | `public/nav.js` | The `<moilolon-nav>` site switcher that the other sites load |
 | 🖼️ | `assets/` | The cover, icon and social preview, drawn by `draw-images.ps1`, and the captures of the page in `screenshots/` |
 | 🤖 | `.github/` | Checks on every pull request, a monthly link check and Dependabot |
 
@@ -60,16 +59,17 @@ The site switcher open, with the three sites under the domain.
 
 ## 🧭 How it works
 
-- **No build and no dependencies.** What is on `main` is the site; Vercel serves the
-  files as they are, with Web Analytics and Speed Insights.
+- **Built once, served as files.** Vercel builds what is on `main` with Next.js, and the page
+  comes out as static HTML: no function runs when someone visits. It measures with Web
+  Analytics and Speed Insights.
 - **Dark and light, English and Spanish.** It starts with the system's theme and the
   browser's language. Both choices are kept in two cookies of the whole domain, so a
   choice made in one site holds in the others.
 - **One switcher for every site.** `nav.js` defines the `<moilolon-nav>` element, the list
   of every site under the domain. The other sites load it from here, so a new site
   reaches all of them with nothing to publish there.
-- **Adding a site** is a card in `index.html`, its texts in `main.js` and its entry in
-  `nav.js`.
+- **Adding a site** is a card in `src/app/page.tsx`, its texts in `src/lib/strings.ts` and its
+  entry in `public/nav.js`.
 
 ---
 
@@ -80,17 +80,19 @@ The site switcher open, with the three sites under the domain.
 | `moilolon-theme` | Cookie of `.moilolon.com` | `light` or `dark`, shared with the other sites |
 | `moilolon-lang` | Cookie of `.moilolon.com` | `en` or `es`, shared with the other sites |
 | Browser storage | Local storage | The same two choices, used when the cookie is not available (locally) |
-| Python | Getting started | Only to serve the files locally; the site itself needs nothing |
+| Node | Getting started | To run and build the site (the version in `package.json`) |
 
 ---
 
 ## 🚀 Getting started
 
 ```bash
-python -m http.server 8766
+npm install
+npm run dev
 ```
 
-Then open `http://localhost:8766/`.
+Then open `http://localhost:3000/`. `npm run lint`, `npm test` and `npm run build` are the
+checks.
 
 ---
 

@@ -2,3 +2,9 @@
 .env*
 # Worktrees of agent sessions and Orca workspaces
 .claude/worktrees/
+
+# Next.js
+/node_modules
+/.next/
+*.tsbuildinfo
+next-env.d.ts
