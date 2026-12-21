@@ -40,8 +40,9 @@ jobs:
       - run: npm test
 
       # The build is the type check, and it writes the page. The login routes read Supabase's
-      # address and publishable key when they run; filler values, so that nothing of the build or
-      # of the server below depends on a real one.
+      # address and publishable key when a request reaches them, and nothing here sends one (the
+      # server below only serves the page); filler values on the build, so it never needs a real
+      # one.
       - run: npm run build
         env:
           SUPABASE_URL: https://ci-placeholder.supabase.co

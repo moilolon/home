@@ -2,8 +2,9 @@
 
 One Supabase project (ref `nuynybdrbkgzcihraywn`, Postgres 15) serves every site under
 moilolon.com. It is described here, in `supabase/`: the migrations, and `config.toml` with the
-settings of Auth. The code that talks to it lives in each site (portfolio's server client, the
-login of phase 5 of the plan), not here.
+settings of Auth. This repo also has the code of the sign-in the sites share (`CLAUDE.md`,
+*Login*), which only uses the publishable key; the code that reads and writes the data lives in
+each site (portfolio's server client).
 
 ## What is in it
 

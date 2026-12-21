@@ -181,6 +181,19 @@ describe('/logout', () => {
 });
 
 describe('/auth/signin', () => {
+  it('refuses a POST from another web', async () => {
+    const foreign: Record<string, string>[] = [
+      { origin: 'https://evil.com' },
+      { 'sec-fetch-site': 'cross-site' },
+    ];
+    for (const headers of foreign) {
+      const response = await signin(request('/auth/signin', { method: 'POST', headers }));
+      assert.equal(response.status, 403);
+      assert.deepEqual(setCookies(response), []);
+    }
+    assert.deepEqual(asked, []);
+  });
+
   it('goes to GitHub through Supabase with PKCE and the one return URL', async () => {
     const response = await signin(request('/auth/signin', {
       method: 'POST',
@@ -262,6 +275,40 @@ describe('/auth/callback', () => {
       const response = await back('', query);
       assert.equal(response.headers.get('location'), location, query);
       noSession(response);
+    }
+  });
+
+  it('removes the verifiers however the sign-in ends, never the session', async () => {
+    const verifiers = [
+      'sb-fake-auth-token-code-verifier',
+      'sb-fake-auth-token-flow-0123456789abcdef-code-verifier',
+      'sb-fake-auth-token-flows-code-verifier',
+    ];
+    const end = (query: string) => callback(request(`/auth/callback?${query}`, {
+      cookies: {
+        ...Object.fromEntries(verifiers.map((name) => [name, stored('verifier')])),
+        'sb-fake-auth-token': stored(session()),
+      },
+    }));
+    const gone = (response: Response) => {
+      for (const name of verifiers) {
+        const line = setCookies(response).filter((each) => each.startsWith(`${name}=`));
+        assert.equal(line.length, 1, name);
+        assert.ok(removed(response, name), name);
+        assert.match(line[0], /Path=\/;/);
+        assert.match(line[0], /Domain=\.moilolon\.com/);
+      }
+    };
+
+    const success = await end('code=abc');
+    gone(success);
+    assert.ok(!removed(success, 'sb-fake-auth-token'));
+
+    answer = () => Response.json({ code: 400, msg: 'bad code' }, { status: 400 });
+    for (const query of ['code=abc', 'error=access_denied', '']) {
+      const response = await end(query);
+      gone(response);
+      assert.ok(!removed(response, 'sb-fake-auth-token'), query);
     }
   });
 
