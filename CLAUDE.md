@@ -69,6 +69,13 @@ move it, and keep its URL:
 colour is inherited and the panel follows the page's `color-scheme`; `--moilolon-nav-surface`,
 `--moilolon-nav-text` and `--moilolon-nav-border` override them.
 
+## Supabase
+
+`supabase/` holds the migrations and the Auth settings (`config.toml`) of the project every site
+under the domain shares; `supabase` (the CLI) is a dev dependency, and `supabase/supabase.test.ts`
+runs in `npm test`. What is in it, who may read what and how it is applied is in
+`.claude/rules/supabase.md`.
+
 ## Git
 
 The full workflow (commits, branches and pull requests) is in `.claude/rules/git-workflow.md`.

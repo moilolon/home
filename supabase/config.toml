@@ -1,0 +1,38 @@
+# What the Supabase project of the moilolon.com sites keeps declared, and nothing else: the CLI
+# (`supabase config push`) pushes only the properties written here, so the rest of the project's
+# settings stay as they are. The project is shared by every site under the domain.
+# The secrets are read from supabase/.env (see .env.example), which git ignores.
+# The rule for applying it is .claude/rules/supabase.md.
+# The project is linked by its ref (nuynybdrbkgzcihraywn) with `supabase link`; project_id only
+# names the local stack.
+project_id = "moilolon"
+
+[auth]
+site_url = "https://moilolon.com"
+additional_redirect_urls = [
+  "https://moilolon.com/auth/callback",
+]
+# GitHub is the only way in: no anonymous users, and no linking of other identities by hand.
+enable_anonymous_sign_ins = false
+enable_manual_linking = false
+
+# The email provider stays off: GitHub is the only way in.
+[auth.email]
+enabled = false
+
+[auth.external.github]
+enabled = true
+client_id = "env(SUPABASE_AUTH_EXTERNAL_GITHUB_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_GITHUB_SECRET)"
+
+# Rejects a sign-up whose GitHub id is not on public.allowed_users (migration 003). Hooked
+# before GitHub is enabled, so there is never a moment when anyone can sign up.
+[auth.hook.before_user_created]
+enabled = true
+uri = "pg-functions://postgres/public/before_user_created_hook"
+
+# Puts the role of allowed_users in the token as user_role, and fails for whoever is no longer
+# on it (migration 003).
+[auth.hook.custom_access_token]
+enabled = true
+uri = "pg-functions://postgres/public/custom_access_token_hook"

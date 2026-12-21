@@ -117,3 +117,9 @@ web:
           - "**/*.css"
 
 # --- This repo's own labels: one per part of it, each with its description in the line above ---
+
+# The Supabase project the sites share: its migrations and its settings (supabase/).
+supabase:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "supabase/**"

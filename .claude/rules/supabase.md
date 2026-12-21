@@ -1,0 +1,89 @@
+# Supabase
+
+One Supabase project (ref `nuynybdrbkgzcihraywn`, Postgres 15) serves every site under
+moilolon.com. It is described here, in `supabase/`: the migrations, and `config.toml` with the
+settings of Auth. The code that talks to it lives in each site (portfolio's server client, the
+login of phase 5 of the plan), not here.
+
+## What is in it
+
+- `contact_messages`: what the contact form of portfolio saves (`id`, `name`, `email`,
+  `subject`, `message`, `created_at`, `status` = `pending` → `sent` / `failed`, `attempts`).
+  Portfolio's API routes write it as `service_role`, which bypasses RLS. The owner can read it
+  (below).
+- `allowed_users`: who may sign in (`github_id`, the numeric GitHub id, `login`, `role`,
+  `created_at`). The row of the owner (`17927894`, role `owner`) comes with its migration. RLS
+  is on and the public roles have no grants; only `supabase_auth_admin` (the hooks) reads it.
+- `public.before_user_created_hook(event jsonb)`: the `before_user_created` auth hook. It
+  rejects a sign-up that is not GitHub or whose GitHub id (`user_metadata.provider_id`; at that
+  point `identities` is empty) is not in `allowed_users`.
+- `public.custom_access_token_hook(event jsonb)`: the `custom_access_token` hook. It looks the
+  GitHub id up in `auth.identities`, puts the role in the token as the claim `user_role` and
+  fails, so no session is opened or refreshed, if the user is no longer in `allowed_users` or
+  does not have exactly one GitHub identity.
+- Both functions have a fixed `search_path`, `EXECUTE` revoked from `anon`, `authenticated` and
+  `public`, and `EXECUTE` granted to `supabase_auth_admin`. `service_role` is not touched by the
+  migration (the project's default privileges may leave it `EXECUTE`; `verify.sql` reports it).
+  `anon` and `authenticated` cannot call them through `/rest/v1/rpc`.
+
+## Who may read what
+
+- `anon`: nothing, anywhere.
+- `authenticated`: `SELECT` on `contact_messages`, only when the token carries
+  `user_role` = `owner` (policy on `auth.jwt() ->> 'user_role'`). No insert, update or delete,
+  and nothing on `allowed_users`.
+- `supabase_auth_admin`: `SELECT` on `allowed_users` and `EXECUTE` on the two hooks.
+- `service_role`: server side only, with the `sb_secret_...` key (the legacy JWT `anon` /
+  `service_role` keys are deprecated, do not use them). It bypasses RLS, but that is not a table
+  privilege: the migrations grant it nothing on `allowed_users`, which is managed by migrations,
+  and what else it holds comes from the project's default privileges (`verify.sql` reports it).
+  It is imported only from server code (`src/app/api/`), never from a client component.
+
+## Migrations
+
+- One file per change in `supabase/migrations/`, numbered in sequence with a descriptive
+  name: `NNN_description.sql`. Never edit one that has already been applied; add a new one.
+- Every new table enables RLS and declares its policies in the same migration, and its `GRANT`s
+  too: Supabase does not grant Data API access to new tables in `public`, so without them
+  supabase-js gets "permission denied" (also after `supabase db reset` or on a new project).
+  Grant the public roles only what a site needs.
+- Every function that must not be called from outside (an auth hook, anything `SECURITY
+  DEFINER`) fixes its `search_path`, and revokes `EXECUTE` from `anon`, `authenticated` and
+  `public` in the same migration. `supabase/supabase.test.ts` checks it, and that 001 and 002
+  are untouched.
+- `supabase/.temp/` is the CLI's local state: git-ignored, never edited.
+
+## Settings
+
+- `supabase/config.toml` declares only what this repo manages: the CLI pushes only the
+  properties written in it, and the rest of the project stays as it is. Do not paste in the
+  whole file `supabase config pull` writes.
+- GitHub is the only provider and the email one is off. The OAuth app (`moilolon-auth`) keeps
+  its id and secret in the project; `config.toml` reads them from `env(...)`.
+- Secrets live in `supabase/.env` (git-ignored; the names are in `supabase/.env.example`).
+  They are never printed, pasted in a message or committed.
+
+## Applying
+
+The coordinator or the owner applies, with the CLI (`npx supabase`, logged in as the owner,
+project linked with `supabase link --project-ref nuynybdrbkgzcihraywn`), and always shows
+first what is about to change:
+
+1. The SQL of the new migrations, and `supabase config diff` for the settings, are in the pull
+   request before anything is applied.
+2. `supabase migration list`: local and remote must agree. A migration that was applied by hand
+   is not in the remote history; repair it (`supabase migration repair`) instead of pushing it
+   again.
+3. `supabase db push`: the functions and tables first.
+4. `supabase config push`. **Order:** the hooks are in place before GitHub is enabled, so there
+   is never a moment when anyone can sign up. With the hooks not yet enabled, push with
+   `[auth.external.github] enabled = false` first, then set it to `true` and push again.
+5. Check it with `supabase db query --remote -f verify.sql` (or the SQL editor). The script is
+   one `DO` block that always ends in `RAISE EXCEPTION`, so nothing is left behind and the
+   message is the result. It checks that the sign-up function rejects an id that is not listed
+   and accepts the owner's (through a fake event, which inserts nothing); that the token function
+   gives the role to a listed user and fails for one with no row, no identity or two; that
+   `contact_messages` reads with `user_role` `owner` and not without it nor as `anon`; and, with
+   `has_table_privilege` and `has_function_privilege`, what each role holds.
+
+Nothing else reaches the project: no command that writes to it runs outside this procedure.

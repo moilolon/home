@@ -1,5 +1,6 @@
 .vercel
 .env*
+!.env.example
 # Worktrees of agent sessions and Orca workspaces
 .claude/worktrees/
 
@@ -8,3 +9,8 @@
 /.next/
 *.tsbuildinfo
 next-env.d.ts
+
+# Supabase: the secrets config.toml reads, and the CLI's local state
+/supabase/.env
+/supabase/.temp/
+/supabase/*.temp
