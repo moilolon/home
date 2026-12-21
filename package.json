@@ -27,7 +27,7 @@
     "eslint": "10.17.0",
     "eslint-config-next": "16.5.3",
     "supabase": "3.7.0",
-    "typescript": "5.8.3"
+    "typescript": "7.1.2"
   },
   "engines": {
     "node": "26.x"
