@@ -53,6 +53,7 @@ The site switcher open, with the three sites under the domain.
 | 🌗 | `src/lib/` | Theme, language and every text in English and Spanish |
 | 🧭 | `public/nav.js` | The `<moilolon-nav>` site switcher that the other sites load |
 | 🖼️ | `assets/` | The cover, icon and social preview, drawn by `draw-images.ps1`, and the captures of the page in `screenshots/` |
+| 🗄️ | `supabase/` | The migrations and the sign-in settings of the Supabase project the sites share |
 | 🤖 | `.github/` | Checks on every pull request, a monthly link check and Dependabot |
 
 ---

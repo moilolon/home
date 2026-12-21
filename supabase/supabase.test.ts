@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
+
+const dir = new URL('./', import.meta.url);
+const migrationsDir = new URL('migrations/', dir);
+
+// Line endings are normalised: a checkout on Windows may turn LF into CRLF.
+const read = (url: URL) => readFileSync(url, 'utf8').replaceAll('\r\n', '\n');
+const files = readdirSync(migrationsDir).sort();
+const sql = new Map(files.map((name) => [name, read(new URL(name, migrationsDir))]));
+
+// Statements without their comments, to look at what the SQL does and not at what it says.
+const code = (text: string) => text.replace(/--.*$/gm, '');
+
+describe('migrations', () => {
+  it('keep their names and their order, with no number missing or repeated', () => {
+    assert.deepEqual(files, [
+      '001_create_contact_messages_table.sql',
+      '002_add_attempts_to_contact_messages.sql',
+      '003_create_allowed_users_and_auth_hooks.sql',
+      '004_allow_owner_to_read_contact_messages.sql',
+    ]);
+    files.forEach((name, index) => {
+      assert.match(name, /^\d{3}_[a-z0-9_]+\.sql$/);
+      assert.equal(Number(name.slice(0, 3)), index + 1);
+    });
+  });
+
+  it('001 and 002 are the ones already applied to the project', () => {
+    const hash = (name: string) => createHash('sha256').update(sql.get(name)!).digest('hex');
+    assert.equal(hash(files[0]), 'a74bcbac05e23bd4e6f37f237a65ac6a57f35159ab8a47dcbbdd7cf16a3064bf');
+    assert.equal(hash(files[1]), '99188f1bfe9f203e333318947bb51bee8a374083f1723bbd1e6b2f4b9ceb00bd');
+  });
+
+  it('revoke execute from the public roles on every function they create', () => {
+    const all = [...sql.values()].map(code).join('\n');
+    const functions = [...all.matchAll(/create\s+(?:or\s+replace\s+)?function\s+([\w.]+)\s*\(\s*\w+\s+(\w+)\s*\)/gi)];
+    assert.ok(functions.length >= 2, 'the two hook functions are expected');
+    for (const [, name, type] of functions) {
+      const signature = `${name.replace('.', '\\.')}\\(${type}\\)`;
+      assert.match(
+        all,
+        new RegExp(`revoke\\s+execute\\s+on\\s+function\\s+${signature}\\s+from\\s+anon\\s*,\\s*authenticated\\s*,\\s*public\\b`, 'i'),
+        `${name} must be revoked from anon, authenticated and public`,
+      );
+      assert.match(
+        all,
+        new RegExp(`grant\\s+execute\\s+on\\s+function\\s+${signature}\\s+to\\s+supabase_auth_admin\\b`, 'i'),
+        `${name} must be granted to supabase_auth_admin`,
+      );
+    }
+    // Every function must have been matched by the pattern above.
+    assert.equal(functions.length, (all.match(/create\s+(?:or\s+replace\s+)?function/gi) ?? []).length);
+  });
+
+  it('give every function a fixed search_path', () => {
+    for (const text of sql.values()) {
+      const bodies = code(text).split(/create\s+(?:or\s+replace\s+)?function/i).slice(1);
+      for (const body of bodies) {
+        assert.match(body.split('$$')[0], /set\s+search_path\s*=/i);
+      }
+    }
+  });
+
+  it('keep allowed_users closed to the public roles', () => {
+    const text = code(sql.get(files[2])!);
+    assert.match(text, /alter\s+table\s+public\.allowed_users\s+enable\s+row\s+level\s+security/i);
+    assert.match(text, /revoke\s+all\s+on\s+public\.allowed_users\s+from\s+anon\s*,\s*authenticated\s*,\s*public\b/i);
+    assert.doesNotMatch(text, /grant\s+[^;]*on\s+(?:table\s+)?public\.allowed_users\s+to\s+(?:anon|authenticated|public)\b/i);
+    assert.match(text, /values\s*\(\s*17927894\s*,\s*'moilolon'\s*,\s*'owner'\s*\)/i);
+  });
+
+  it('open only a select on contact_messages, only to authenticated, only to the owner', () => {
+    const text = code(sql.get(files[3])!);
+    const grants = [...text.matchAll(/grant\s+(.+?)\s+on\s+(\S+)\s+to\s+(\w+)/gi)];
+    assert.deepEqual(grants.map((grant) => grant.slice(1).map((part) => part.toLowerCase())), [
+      ['select', 'public.contact_messages', 'authenticated'],
+    ]);
+    const policies = [...text.matchAll(/create\s+policy\s+\w+\s+on\s+\S+\s+for\s+(\w+)\s+to\s+(\w+)/gi)];
+    assert.deepEqual(policies.map((policy) => [policy[1].toLowerCase(), policy[2].toLowerCase()]), [
+      ['select', 'authenticated'],
+    ]);
+    assert.match(text, /auth\.jwt\(\)\s*->>\s*'user_role'\)\s*=\s*'owner'/i);
+  });
+});
+
+describe('config.toml', () => {
+  const config = read(new URL('config.toml', dir));
+  const declared = config.replace(/^\s*#.*$/gm, '');
+
+  it('holds no literal secret: every secret is read from the environment', () => {
+    const secrets = [...declared.matchAll(/^\s*(\w*(?:secret|client_id|password|token|key)\w*)\s*=\s*(.+)$/gim)];
+    assert.ok(secrets.length >= 2);
+    for (const [, name, value] of secrets) {
+      assert.match(value.trim(), /^"env\(SUPABASE_[A-Z0-9_]+\)"$/, `${name} must be env(...)`);
+    }
+  });
+
+  it('declares GitHub as the only provider and both hooks on public functions', () => {
+    assert.match(declared, /\[auth\.external\.github\]\s+enabled = true/);
+    assert.match(declared, /\[auth\.email\]\s+enabled = false/);
+    assert.deepEqual(
+      [...declared.matchAll(/^\[auth\.external\.(\w+)\]/gm)].map((match) => match[1]),
+      ['github'],
+    );
+    assert.match(declared, /\[auth\.hook\.before_user_created\]\s+enabled = true\s+uri = "pg-functions:\/\/postgres\/public\/before_user_created_hook"/);
+    assert.match(declared, /\[auth\.hook\.custom_access_token\]\s+enabled = true\s+uri = "pg-functions:\/\/postgres\/public\/custom_access_token_hook"/);
+  });
+
+  it('points the hooks at functions that exist in the migrations', () => {
+    const all = [...sql.values()].join('\n');
+    const hooks = [...declared.matchAll(/pg-functions:\/\/postgres\/public\/(\w+)/g)];
+    assert.equal(hooks.length, 2);
+    for (const [, name] of hooks) {
+      assert.match(all, new RegExp(`function\\s+public\\.${name}\\(`, 'i'));
+    }
+  });
+
+  it('keeps the login redirects on moilolon.com and on localhost', () => {
+    assert.match(declared, /site_url = "https:\/\/moilolon\.com"/);
+    assert.match(declared, /"https:\/\/moilolon\.com\/auth\/callback"/);
+    assert.match(declared, /"http:\/\/localhost:3000\/auth\/callback"/);
+  });
+});
+
+describe('.env.example', () => {
+  it('names the two variables of config.toml and gives no value', () => {
+    const lines = read(new URL('.env.example', dir)).split('\n').filter((line) => line && !line.startsWith('#'));
+    assert.deepEqual(lines, [
+      'SUPABASE_AUTH_EXTERNAL_GITHUB_CLIENT_ID=',
+      'SUPABASE_AUTH_EXTERNAL_GITHUB_SECRET=',
+    ]);
+  });
+});
