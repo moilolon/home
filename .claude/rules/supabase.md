@@ -19,10 +19,12 @@ login of phase 5 of the plan), not here.
   point `identities` is empty) is not in `allowed_users`.
 - `public.custom_access_token_hook(event jsonb)`: the `custom_access_token` hook. It looks the
   GitHub id up in `auth.identities`, puts the role in the token as the claim `user_role` and
-  fails, so no session is opened or refreshed, if the user is no longer in `allowed_users`.
+  fails, so no session is opened or refreshed, if the user is no longer in `allowed_users` or
+  does not have exactly one GitHub identity.
 - Both functions have a fixed `search_path`, `EXECUTE` revoked from `anon`, `authenticated` and
-  `public`, and granted only to `supabase_auth_admin`: they are not callable through
-  `/rest/v1/rpc`.
+  `public`, and `EXECUTE` granted to `supabase_auth_admin`. `service_role` is not touched by the
+  migration (the project's default privileges may leave it `EXECUTE`; `verify.sql` reports it).
+  `anon` and `authenticated` cannot call them through `/rest/v1/rpc`.
 
 ## Who may read what
 
@@ -31,9 +33,11 @@ login of phase 5 of the plan), not here.
   `user_role` = `owner` (policy on `auth.jwt() ->> 'user_role'`). No insert, update or delete,
   and nothing on `allowed_users`.
 - `supabase_auth_admin`: `SELECT` on `allowed_users` and `EXECUTE` on the two hooks.
-- `service_role`: everything, server side only, with the `sb_secret_...` key (the legacy JWT
-  `anon` / `service_role` keys are deprecated, do not use them). It bypasses RLS, so it is
-  imported only from server code (`src/app/api/`), never from a client component.
+- `service_role`: server side only, with the `sb_secret_...` key (the legacy JWT `anon` /
+  `service_role` keys are deprecated, do not use them). It bypasses RLS, but that is not a table
+  privilege: the migrations grant it nothing on `allowed_users`, which is managed by migrations,
+  and what else it holds comes from the project's default privileges (`verify.sql` reports it).
+  It is imported only from server code (`src/app/api/`), never from a client component.
 
 ## Migrations
 
@@ -74,10 +78,12 @@ first what is about to change:
 4. `supabase config push`. **Order:** the hooks are in place before GitHub is enabled, so there
    is never a moment when anyone can sign up. With the hooks not yet enabled, push with
    `[auth.external.github] enabled = false` first, then set it to `true` and push again.
-5. Check it in SQL (`supabase db query --linked`, or the SQL editor), inside a transaction that
-   rolls back: the sign-up function rejects an id that is not listed and accepts the owner's;
-   the token function gives `owner` to the owner and fails for a user with no row;
-   `contact_messages` reads with `user_role` `owner` and not without it nor as `anon`; and
-   `has_function_privilege` says `anon` and `authenticated` cannot execute the hooks.
+5. Check it with `supabase db query --remote -f verify.sql` (or the SQL editor). The script is
+   one `DO` block that always ends in `RAISE EXCEPTION`, so nothing is left behind and the
+   message is the result. It checks that the sign-up function rejects an id that is not listed
+   and accepts the owner's (through a fake event, which inserts nothing); that the token function
+   gives the role to a listed user and fails for one with no row, no identity or two; that
+   `contact_messages` reads with `user_role` `owner` and not without it nor as `anon`; and, with
+   `has_table_privilege` and `has_function_privilege`, what each role holds.
 
 Nothing else reaches the project: no command that writes to it runs outside this procedure.

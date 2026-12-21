@@ -17,8 +17,9 @@ COMMENT ON COLUMN public.allowed_users.login IS 'GitHub login, only to read the 
 COMMENT ON COLUMN public.allowed_users.role IS 'Role the access token carries as user_role, for example owner';
 COMMENT ON COLUMN public.allowed_users.created_at IS 'When the account was added to the list';
 
--- RLS on, and nothing for the public roles: only the auth hooks (supabase_auth_admin) read it,
--- and service_role, which bypasses RLS, to manage it.
+-- RLS on, and nothing for the public roles: only the auth hooks (supabase_auth_admin) read it.
+-- This migration grants service_role nothing on it and revokes nothing from it (the table is
+-- managed by migrations); what service_role holds comes from the project's default privileges.
 ALTER TABLE public.allowed_users ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON public.allowed_users FROM anon, authenticated, PUBLIC;
@@ -68,13 +69,15 @@ SET search_path = ''
 AS $$
 DECLARE
   gid TEXT;
+  identities INT;
   user_role TEXT;
 BEGIN
-  SELECT i.provider_id INTO gid
+  -- Exactly one GitHub identity, or no token: with two, which one counts would be arbitrary.
+  SELECT count(*), min(i.provider_id) INTO identities, gid
   FROM auth.identities i
   WHERE i.user_id = (event->>'user_id')::UUID AND i.provider = 'github';
 
-  IF gid ~ '^[0-9]{1,18}$' THEN
+  IF identities = 1 AND gid ~ '^[0-9]{1,18}$' THEN
     SELECT a.role INTO user_role
     FROM public.allowed_users a
     WHERE a.github_id = gid::BIGINT;
@@ -91,7 +94,9 @@ BEGIN
 END;
 $$;
 
--- Only Supabase Auth calls them: nothing through the public API (/rest/v1/rpc).
+-- Only Supabase Auth calls them: nothing through the public API (/rest/v1/rpc). EXECUTE is
+-- revoked from anon, authenticated and PUBLIC and granted to supabase_auth_admin; service_role is
+-- not touched here (it may keep what the project's default privileges give it).
 GRANT USAGE ON SCHEMA public TO supabase_auth_admin;
 
 REVOKE EXECUTE ON FUNCTION public.before_user_created_hook(JSONB) FROM anon, authenticated, PUBLIC;

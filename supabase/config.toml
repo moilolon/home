@@ -11,8 +11,10 @@ project_id = "moilolon"
 site_url = "https://moilolon.com"
 additional_redirect_urls = [
   "https://moilolon.com/auth/callback",
-  "http://localhost:3000/auth/callback",
 ]
+# GitHub is the only way in: no anonymous users, and no linking of other identities by hand.
+enable_anonymous_sign_ins = false
+enable_manual_linking = false
 
 # The email provider stays off: GitHub is the only way in.
 [auth.email]

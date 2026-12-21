@@ -86,6 +86,7 @@ describe('migrations', () => {
   });
 });
 
+// A static check of the text of config.toml; what the project does is proved by verify.sql.
 describe('config.toml', () => {
   const config = read(new URL('config.toml', dir));
   const declared = config.replace(/^\s*#.*$/gm, '');
@@ -118,10 +119,12 @@ describe('config.toml', () => {
     }
   });
 
-  it('keeps the login redirects on moilolon.com and on localhost', () => {
+  it('keeps one return URL on moilolon.com, and no anonymous sign-ins or manual linking', () => {
     assert.match(declared, /site_url = "https:\/\/moilolon\.com"/);
-    assert.match(declared, /"https:\/\/moilolon\.com\/auth\/callback"/);
-    assert.match(declared, /"http:\/\/localhost:3000\/auth\/callback"/);
+    const urls = declared.match(/additional_redirect_urls = \[([^\]]*)\]/);
+    assert.deepEqual(urls![1].match(/"[^"]*"/g), ['"https://moilolon.com/auth/callback"']);
+    assert.match(declared, /enable_anonymous_sign_ins = false/);
+    assert.match(declared, /enable_manual_linking = false/);
   });
 });
 
