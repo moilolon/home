@@ -2,7 +2,7 @@
 
 Home page at the root of the domain: Next.js 16 (App Router, TypeScript), built by Vercel from
 `main`; the page is static, written at build with no function. It also serves `nav.js`, the site
-switcher every site under the domain loads.
+switcher every site under the domain loads, and it is where the sign-in the sites share lives.
 
 `README.md` is the cover for visitors, laid out like every moilolon repo: *What this is*, *How
 it works*, *Getting started* and the shared footer, with no folder tree, long code or roadmap.
@@ -65,9 +65,43 @@ move it, and keep its URL:
 <moilolon-nav current="dashboard"><a href="/">Dashboards</a></moilolon-nav>
 ```
 
-`current` is the site's id in `SITES`; the inner content shows if the file does not load. Text
+`current` is the site's id in `SITES`; the inner content shows if the file does not load.
+
+It also defines `<moilolon-account>`, a round button for the right end of a site's bar (home
+puts it after the theme button, in `src/components/controls.tsx`): without a session a person
+icon that links to the login, with one the GitHub avatar (only ever the `src` of an image, from
+`https`) and a menu with the name, written as text, and "Sign out" (a `POST` to home's
+`/logout`). A page without the element gets the same button beside its switcher, never both, on the same
+line (smaller under 360px); its menu is moved to stay inside the window.
+`/api/session` is asked once per page and only when the `moilolon-session` cookie is there. Its
+URLs are joined from `HOME`, so that the link check does not visit them. `src/lib/nav.test.ts`
+checks it. Text
 colour is inherited and the panel follows the page's `color-scheme`; `--moilolon-nav-surface`,
 `--moilolon-nav-text` and `--moilolon-nav-border` override them.
+
+## Login
+
+The one sign-in of the sites, with GitHub, on `@moilolon/auth` (repo `moilolon/auth`): the session
+is the package's, in `httpOnly` cookies of the domain, and there is no secret key in this repo.
+
+- Routes: `/login` (the button; `?next=` is where to return), `POST /auth/signin` (starts the
+  OAuth flow), `GET /auth/callback` (the one return URL Supabase knows), `POST /logout` (a GET
+  answers 405), `/no-access` (static) and `/api/session` (who is signed in: name, avatar and
+  role, or nobody; no cache, and CORS with credentials only for the exact origin of an allowed
+  host). home has no private route.
+- `src/proxy.ts` (beside `src/app/`, where Next.js looks for it) renews the session, only on
+  `/login`, `/auth/*`, `/logout` and `/api/session`; its matcher is a literal.
+- Cookies of the login besides the session: `moilolon-session` (readable, no secret: what
+  `nav.js` looks at before asking `/api/session`, set at sign-in, removed at sign-out and when
+  the session is gone) and `moilolon-next` (`httpOnly`, ten minutes: the `next` while the visitor
+  is at GitHub, so that the return URL carries no query).
+- The callback removes the PKCE verifier cookies however the sign-in ends: the package leaves
+  them behind.
+- `next` always passes through the package's `safeNext`, and a POST from another web is refused
+  (`src/lib/auth.ts`).
+- The variables are in `.env.example`; `AUTH_COOKIE_DOMAIN` is set only in Production.
+- GitHub only returns to `moilolon.com`, so the whole flow cannot be tried on a preview or in
+  local. The tests (`src/lib/auth.test.ts`) run the routes against a fake Supabase.
 
 ## Supabase
 

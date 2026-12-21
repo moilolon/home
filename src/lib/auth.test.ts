@@ -1,0 +1,327 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { authMatcher } from '@moilolon/auth';
+import { NextRequest } from 'next/server.js';
+import { GET as callback } from '../app/auth/callback/route.ts';
+import { POST as signin } from '../app/auth/signin/route.ts';
+import * as logout from '../app/logout/route.ts';
+import { config } from '../proxy.ts';
+import { sessionResponse } from './session-response.ts';
+
+// Filler values: nothing here talks to a real project.
+process.env.SUPABASE_URL = 'https://fake.supabase.co';
+process.env.SUPABASE_PUBLISHABLE_KEY = 'filler';
+process.env.AUTH_COOKIE_DOMAIN = '.moilolon.com';
+delete process.env.AUTH_LOGIN_URL;
+delete process.env.AUTH_ALLOWED_HOSTS;
+
+const SITE = 'https://moilolon.com';
+const base64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+const stored = (value: unknown) => `base64-${base64(value)}`;
+const session = () => ({
+  access_token: `${base64({ alg: 'HS256' })}.${base64({ sub: 'u1' })}.c2ln`,
+  refresh_token: 'refresh',
+  token_type: 'bearer',
+  expires_in: 3600,
+  expires_at: Math.floor(Date.now() / 1000) + 3600,
+  user: { id: 'u1' },
+});
+
+// Supabase Auth, faked: what was asked of it and what it answers.
+let asked: string[] = [];
+let answer: (url: string) => Response;
+const realFetch = globalThis.fetch;
+
+beforeEach(() => {
+  asked = [];
+  answer = (url) => (url.includes('/token')
+    ? Response.json({ ...session(), provider_token: 'github-token' })
+    : new Response(null, { status: 204 }));
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input);
+    asked.push(url);
+    return answer(url);
+  }) as typeof fetch;
+});
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+function request(path: string, { cookies = {}, headers = {}, method = 'GET', form }: {
+  cookies?: Record<string, string>;
+  headers?: Record<string, string>;
+  method?: string;
+  form?: Record<string, string>;
+} = {}) {
+  const cookie = Object.entries(cookies)
+    .map(([name, value]) => `${name}=${encodeURIComponent(value)}`)
+    .join('; ');
+  return new NextRequest(new URL(path, SITE), {
+    method,
+    headers: { host: 'moilolon.com', ...(cookie ? { cookie } : {}), ...headers },
+    ...(form ? { body: new URLSearchParams(form) } : {}),
+  });
+}
+
+const setCookies = (response: Response) => response.headers.getSetCookie();
+const removed = (response: Response, name: string) =>
+  setCookies(response).some((line) => line.startsWith(`${name}=;`) && /Max-Age=0|1970/i.test(line));
+
+const signedIn = () => ({
+  'sb-fake-auth-token': stored(session()),
+  'moilolon-session': '1',
+});
+const owner = {
+  userId: 'u1',
+  email: 'someone@example.com',
+  role: 'owner',
+  claims: { user_metadata: { full_name: '<b>Owner</b>', avatar_url: 'javascript:alert(1)' } },
+};
+
+describe('/api/session', () => {
+  const ask = (origin?: string, found: typeof owner | null = owner) =>
+    sessionResponse(request('/api/session', { headers: origin ? { origin } : {} }), found);
+
+  it('answers a listed origin with credentials, without cache', () => {
+    for (const origin of [
+      'https://moilolon.com',
+      'https://dashboard.moilolon.com',
+      'https://portfolio.moilolon.com',
+    ]) {
+      const response = ask(origin);
+      assert.equal(response.headers.get('access-control-allow-origin'), origin);
+      assert.equal(response.headers.get('access-control-allow-credentials'), 'true');
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.equal(response.headers.get('vary'), 'Origin');
+    }
+  });
+
+  it('gives a foreign origin no CORS header', () => {
+    for (const origin of [
+      'https://evil.com',
+      'https://moilolon.com.evil.com',
+      'https://evilmoilolon.com',
+      'https://other.moilolon.com',
+      'http://moilolon.com',
+      'https://moilolon.com:444',
+      'null',
+    ]) {
+      const response = ask(origin);
+      assert.equal(response.headers.get('access-control-allow-origin'), null, origin);
+      assert.equal(response.headers.get('access-control-allow-credentials'), null, origin);
+      assert.equal(response.headers.get('vary'), 'Origin');
+    }
+  });
+
+  it('gives no CORS header without an origin', () => {
+    assert.equal(ask().headers.get('access-control-allow-origin'), null);
+  });
+
+  it('says the name, the avatar and the role, or nobody', async () => {
+    assert.deepEqual(await ask().json(), {
+      user: { name: '<b>Owner</b>', avatar: null, role: 'owner' },
+    });
+    assert.deepEqual(await ask(undefined, null).json(), { user: null });
+  });
+
+  it('removes the marker when the session cookies are gone, not when they are still there', () => {
+    const gone = sessionResponse(
+      request('/api/session', { cookies: { 'moilolon-session': '1' } }),
+      null,
+    );
+    assert.ok(removed(gone, 'moilolon-session'));
+    // After a 429 the token cannot be verified but the cookie stays
+    const kept = sessionResponse(request('/api/session', { cookies: signedIn() }), null);
+    assert.deepEqual(setCookies(kept), []);
+  });
+});
+
+describe('/logout', () => {
+  it('has no GET: Next.js answers 405 and nothing is closed', () => {
+    assert.equal('GET' in logout, false);
+    assert.equal('HEAD' in logout, false);
+  });
+
+  it('clears the session and the marker on a POST, and goes back', async () => {
+    const response = await logout.POST(request('/logout', {
+      method: 'POST',
+      cookies: signedIn(),
+      headers: { origin: 'https://dashboard.moilolon.com' },
+      form: { next: 'https://dashboard.moilolon.com/groceries' },
+    }));
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get('location'), 'https://dashboard.moilolon.com/groceries');
+    assert.ok(removed(response, 'sb-fake-auth-token'));
+    assert.ok(removed(response, 'moilolon-session'));
+    assert.ok(setCookies(response).every((line) => line.includes('Domain=.moilolon.com')));
+    assert.ok(asked.some((url) => url.includes('/auth/v1/logout')));
+  });
+
+  it('refuses a POST from another web', async () => {
+    const foreign: Record<string, string>[] = [
+      { origin: 'https://evil.com' },
+      { 'sec-fetch-site': 'cross-site' },
+    ];
+    for (const headers of foreign) {
+      const response = await logout.POST(
+        request('/logout', { method: 'POST', cookies: signedIn(), headers }),
+      );
+      assert.equal(response.status, 403);
+      assert.deepEqual(setCookies(response), []);
+    }
+    assert.deepEqual(asked, []);
+  });
+
+  it('does not send the visitor to a foreign next', async () => {
+    const response = await logout.POST(
+      request('/logout', { method: 'POST', form: { next: 'https://evil.com/' } }),
+    );
+    assert.equal(response.headers.get('location'), '/');
+  });
+});
+
+describe('/auth/signin', () => {
+  it('refuses a POST from another web', async () => {
+    const foreign: Record<string, string>[] = [
+      { origin: 'https://evil.com' },
+      { 'sec-fetch-site': 'cross-site' },
+    ];
+    for (const headers of foreign) {
+      const response = await signin(request('/auth/signin', { method: 'POST', headers }));
+      assert.equal(response.status, 403);
+      assert.deepEqual(setCookies(response), []);
+    }
+    assert.deepEqual(asked, []);
+  });
+
+  it('goes to GitHub through Supabase with PKCE and the one return URL', async () => {
+    const response = await signin(request('/auth/signin', {
+      method: 'POST',
+      form: { next: 'https://dashboard.moilolon.com/messages' },
+    }));
+    const location = new URL(response.headers.get('location')!);
+    assert.equal(location.origin + location.pathname, 'https://fake.supabase.co/auth/v1/authorize');
+    assert.equal(location.searchParams.get('provider'), 'github');
+    assert.equal(location.searchParams.get('redirect_to'), 'https://moilolon.com/auth/callback');
+    assert.ok(location.searchParams.get('code_challenge'));
+    const cookies = setCookies(response).join('\n');
+    assert.match(cookies, /sb-fake-auth-token-code-verifier=base64-/);
+    assert.match(cookies, /moilolon-next=https%3A%2F%2Fdashboard\.moilolon\.com%2Fmessages/);
+  });
+});
+
+describe('/auth/callback', () => {
+  const back = (next: string, query = 'code=abc') => callback(request(`/auth/callback?${query}`, {
+    cookies: { 'sb-fake-auth-token-code-verifier': stored('verifier'), 'moilolon-next': next },
+  }));
+
+  it('opens the session and returns to a listed next', async () => {
+    const response = await back('https://dashboard.moilolon.com/messages');
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get('location'), 'https://dashboard.moilolon.com/messages');
+    const cookies = setCookies(response);
+    const token = cookies.find((line) => line.startsWith('sb-fake-auth-token=base64-'))!;
+    assert.match(token, /HttpOnly/i);
+    assert.doesNotMatch(Buffer.from(token.split(/[=;]/)[1].slice(7), 'base64url').toString(), /github-token/);
+    const marker = cookies.find((line) => line.startsWith('moilolon-session=1'))!;
+    assert.doesNotMatch(marker, /HttpOnly/i);
+    assert.match(marker, /Secure/i);
+    assert.match(marker, /Domain=\.moilolon\.com/);
+  });
+
+  it('returns to the home page instead of a next that is not listed', async () => {
+    for (const next of [
+      'https://evil.com/',
+      '//evil.com',
+      '/\\evil.com',
+      'https://moilolon.com.evil.com/',
+      'https://evil-moilolon.com/',
+      'https://moilolon.com@evil.com/',
+      'javascript:alert(1)',
+      '',
+    ]) {
+      const response = await back(next);
+      assert.equal(response.headers.get('location'), '/', next);
+    }
+  });
+
+  const noSession = (response: Response) => assert.ok(!setCookies(response)
+    .some((line) => /^(moilolon-session=1|sb-fake-auth-token=base64-)/.test(line)));
+
+  it('sends an account that is not on the list to /no-access', async () => {
+    const response = await back('/', 'error=access_denied&error_code=hook&error_description=This+account+is+not+on+the+list.');
+    assert.equal(response.headers.get('location'), '/no-access');
+    noSession(response);
+  });
+
+  it('does the same when the token hook refuses the exchange', async () => {
+    answer = () => Response.json(
+      { code: 403, msg: 'This account is not on the list.' },
+      { status: 403 },
+    );
+    const response = await back('/');
+    assert.equal(response.headers.get('location'), '/no-access');
+    noSession(response);
+  });
+
+  it('sends any other error to /login, without a word of the URL', async () => {
+    const script = encodeURIComponent('<script>alert(1)</script>');
+    const cases = [
+      ['error=access_denied&error_description=The+user+denied', '/login?error=cancelled'],
+      [`error=server_error&error_code=x&error_description=${script}`, '/login?error=failed'],
+      ['', '/login?error=failed'],
+    ];
+    for (const [query, location] of cases) {
+      const response = await back('', query);
+      assert.equal(response.headers.get('location'), location, query);
+      noSession(response);
+    }
+  });
+
+  it('removes the verifiers however the sign-in ends, never the session', async () => {
+    const verifiers = [
+      'sb-fake-auth-token-code-verifier',
+      'sb-fake-auth-token-flow-0123456789abcdef-code-verifier',
+      'sb-fake-auth-token-flows-code-verifier',
+    ];
+    const end = (query: string) => callback(request(`/auth/callback?${query}`, {
+      cookies: {
+        ...Object.fromEntries(verifiers.map((name) => [name, stored('verifier')])),
+        'sb-fake-auth-token': stored(session()),
+      },
+    }));
+    const gone = (response: Response) => {
+      for (const name of verifiers) {
+        const line = setCookies(response).filter((each) => each.startsWith(`${name}=`));
+        assert.equal(line.length, 1, name);
+        assert.ok(removed(response, name), name);
+        assert.match(line[0], /Path=\/;/);
+        assert.match(line[0], /Domain=\.moilolon\.com/);
+      }
+    };
+
+    const success = await end('code=abc');
+    gone(success);
+    assert.ok(!removed(success, 'sb-fake-auth-token'));
+
+    answer = () => Response.json({ code: 400, msg: 'bad code' }, { status: 400 });
+    for (const query of ['code=abc', 'error=access_denied', '']) {
+      const response = await end(query);
+      gone(response);
+      assert.ok(!removed(response, 'sb-fake-auth-token'), query);
+    }
+  });
+
+  it('keeps next for the retry after a failed exchange', async () => {
+    answer = () => Response.json({ code: 400, msg: 'bad code' }, { status: 400 });
+    const response = await back('https://dashboard.moilolon.com/');
+    assert.equal(response.headers.get('location'), '/login?error=failed&next=https%3A%2F%2Fdashboard.moilolon.com%2F');
+    noSession(response);
+  });
+});
+
+describe('proxy.ts', () => {
+  it('runs on the login routes and /api/session alone', () => {
+    assert.deepEqual(config.matcher, authMatcher([]));
+  });
+});

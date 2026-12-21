@@ -39,8 +39,14 @@ jobs:
       - run: npm run lint
       - run: npm test
 
-      # The build is the type check, and it writes the page.
+      # The build is the type check, and it writes the page. The login routes read Supabase's
+      # address and publishable key when a request reaches them, and nothing here sends one (the
+      # server below only serves the page); filler values on the build, so it never needs a real
+      # one.
       - run: npm run build
+        env:
+          SUPABASE_URL: https://ci-placeholder.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: ci-placeholder
 
       # /index.html was the page while the site was a folder served as it is: next.config.ts
       # rewrites it to /, so it must answer 200 (not a redirect) with the same bytes as /.
