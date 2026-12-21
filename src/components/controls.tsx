@@ -44,6 +44,8 @@ export function Controls() {
           <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />
         </svg>
       </button>
+      {/* The account, filled by public/nav.js: the right end of the bar. */}
+      <moilolon-account />
     </nav>
   );
 }

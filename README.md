@@ -51,7 +51,7 @@ The site switcher open, with the three sites under the domain.
 |---|---|---|
 | 🏠 | `src/app/` | The page: a card per site, with Vercel Web Analytics and Speed Insights, and its look, dark and light |
 | 🌗 | `src/lib/` | Theme, language and every text in English and Spanish |
-| 🧭 | `public/nav.js` | The `<moilolon-nav>` site switcher that the other sites load, with the account |
+| 🧭 | `public/nav.js` | The `<moilolon-nav>` site switcher and the `<moilolon-account>` button that the other sites load |
 | 🔑 | `src/app/login/` and beside | The GitHub sign-in the sites share, sign-out and who is signed in |
 | 🖼️ | `assets/` | The cover, icon and social preview, drawn by `draw-images.ps1`, and the captures of the page in `screenshots/` |
 | 🗄️ | `supabase/` | The migrations and the sign-in settings of the Supabase project the sites share |

@@ -11,9 +11,15 @@
 // color-scheme. A page can set them with --moilolon-nav-surface, --moilolon-nav-text
 // and --moilolon-nav-border.
 //
-// The panel also has the account: "Sign in", or the name of whoever is signed in and "Sign out".
-// The login lives in home; /api/session is only asked when the moilolon-session cookie says
-// there may be a session, so a visitor without one causes no request.
+// The account is a second element, a round button for the right end of the bar:
+//
+//   <moilolon-account></moilolon-account>
+//
+// A page without it gets the same button beside the site switcher, so there is always one. It
+// takes the text colour and the variables above; --moilolon-account-border,
+// --moilolon-account-border-hover and --moilolon-account-background dress the circle. The login
+// lives in home; /api/session is only asked when the moilolon-session cookie says there may be a
+// session, so a visitor without one causes no request.
 
 (() => {
   const SITES = [
@@ -54,49 +60,46 @@
     a:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
     .host { grid-column: 1; font: 400 12px ui-monospace, "Cascadia Code", Consolas, monospace; opacity: 0.6; }
     .here { grid-column: 2; grid-row: 1 / span 2; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: 0.7; }
-    .account { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--moilolon-nav-border, color-mix(in srgb, CanvasText 16%, transparent)); }
-    .account form { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 4px 10px; }
-    .name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .account button { margin: 0; padding: 4px 8px; opacity: 0.7; }
-    .account button:hover { opacity: 1; }
   `;
 
   const lang = () => ((document.documentElement.lang || 'en').slice(0, 2) === 'es' ? 'es' : 'en');
 
-  // Signing in comes back to the page asking for it, unless it is one of the login's own.
-  const loginUrl = () => {
-    const url = new URL(LOGIN);
-    const own = location.origin === HOME && ['/login', '/no-access'].includes(location.pathname);
-    if (!own) url.searchParams.set('next', location.href);
-    return url.href;
-  };
-
-  // Draws the account entry. The name comes from GitHub: it is written as text, never as HTML.
-  const drawAccount = (account, user) => {
-    const text = ACCOUNT[lang()];
-    if (!user) {
-      const link = document.createElement('a');
-      link.href = loginUrl();
-      link.textContent = text.in;
-      account.replaceChildren(link);
-      return;
+  const ACCOUNT_STYLES = `
+    :host { position: relative; display: inline-block; width: 36px; height: 36px; flex: none; vertical-align: middle; }
+    :host([hidden]) { display: none; }
+    :host([fallback]) { margin: -8px 0 -8px 12px; }
+    .control {
+      all: unset; box-sizing: border-box; display: grid; place-items: center; width: 36px; height: 36px;
+      border-radius: 50%; overflow: hidden; cursor: pointer;
+      border: 1px solid var(--moilolon-account-border, color-mix(in srgb, currentColor 18%, transparent));
+      background: var(--moilolon-account-background, transparent); backdrop-filter: blur(10px);
     }
-    const form = document.createElement('form');
-    form.method = 'post';
-    form.action = LOGOUT;
-    const next = document.createElement('input');
-    next.type = 'hidden';
-    next.name = 'next';
-    next.value = location.href;
-    const name = document.createElement('span');
-    name.className = 'name';
-    name.textContent = user.name;
-    const out = document.createElement('button');
-    out.type = 'submit';
-    out.textContent = text.out;
-    form.append(next, name, out);
-    account.replaceChildren(form);
-  };
+    .control:hover, .control[aria-expanded="true"] { border-color: var(--moilolon-account-border-hover, color-mix(in srgb, currentColor 36%, transparent)); }
+    .control:focus-visible, button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+    .control svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .control img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .menu {
+      position: absolute; top: calc(100% + 8px); right: 0; z-index: 1000; min-width: 180px;
+      display: grid; gap: 4px; padding: 6px; border-radius: 12px;
+      background: var(--moilolon-nav-surface, Canvas); color: var(--moilolon-nav-text, CanvasText);
+      border: 1px solid var(--moilolon-nav-border, color-mix(in srgb, CanvasText 16%, transparent));
+      box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+      font: 500 14px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: 0; text-align: left;
+    }
+    :host([fallback]) .menu { right: auto; left: 0; }
+    .menu[hidden] { display: none; }
+    .name { max-width: 220px; padding: 8px 10px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    form { display: grid; margin: 0; }
+    .menu button { all: unset; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+    .menu button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+  `;
+
+  // One session for every account button of the page, asked once.
+  const accounts = new Set();
+  const switchers = [];
+  let user = null;
+  let asked = null;
+  let watching = false;
 
   const askSession = async () => {
     if (!/(?:^|; )moilolon-session=/.test(document.cookie)) return null;
@@ -108,9 +111,172 @@
     }
   };
 
+  const loadSession = () => {
+    asked = asked || askSession().then((found) => {
+      if (!found) return;
+      user = found;
+      accounts.forEach((account) => account.draw());
+    });
+  };
+
+  // The button's tooltip and the menu follow the language of the page.
+  const watchLanguage = () => {
+    if (watching) return;
+    watching = true;
+    new MutationObserver(() => accounts.forEach((account) => account.draw()))
+      .observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+  };
+
+  // Signing in comes back to the page asking for it, unless it is one of the login's own.
+  const loginUrl = () => {
+    const url = new URL(LOGIN);
+    const own = location.origin === HOME && ['/login', '/no-access'].includes(location.pathname);
+    if (!own) url.searchParams.set('next', location.href);
+    return url.href;
+  };
+
+  const personIcon = () => {
+    const make = (tag, attributes) => {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      Object.entries(attributes).forEach(([name, value]) => node.setAttribute(name, value));
+      return node;
+    };
+    const icon = make('svg', { 'viewBox': '0 0 24 24', 'aria-hidden': 'true' });
+    icon.append(make('circle', { cx: '12', cy: '8', r: '4' }), make('path', { d: 'M4 21a8 8 0 0 1 16 0' }));
+    return icon;
+  };
+
+  // The avatar is only ever the source of an image, and only from an https address.
+  const avatar = (address) => {
+    let url;
+    try {
+      url = new URL(address);
+    } catch {
+      return personIcon();
+    }
+    if (url.protocol !== 'https:') return personIcon();
+    const image = document.createElement('img');
+    image.alt = '';
+    image.addEventListener('error', () => image.replaceWith(personIcon()));
+    image.src = url.href;
+    return image;
+  };
+
+  class MoilolonAccount extends HTMLElement {
+    connectedCallback() {
+      if (!this.shadowRoot) {
+        const root = this.attachShadow({ mode: 'open' });
+        const style = document.createElement('style');
+        style.textContent = ACCOUNT_STYLES;
+        this.holder = document.createElement('div');
+        root.append(style, this.holder);
+        this.addEventListener('keydown', (event) => {
+          if (event.key !== 'Escape' || !this.menu || this.menu.hidden) return;
+          event.stopPropagation();
+          this.open(false);
+          this.control.focus();
+        });
+        this.outside = (event) => { if (!event.composedPath().includes(this)) this.open(false); };
+      }
+      document.addEventListener('click', this.outside);
+      accounts.add(this);
+      // The page's own button replaces the one beside the switcher.
+      if (!this.hasAttribute('fallback')) place();
+      this.draw();
+      watchLanguage();
+      loadSession();
+    }
+
+    disconnectedCallback() {
+      document.removeEventListener('click', this.outside);
+      accounts.delete(this);
+      if (!this.hasAttribute('fallback')) place();
+    }
+
+    open(show) {
+      if (!this.menu) return;
+      this.menu.hidden = !show;
+      this.control.setAttribute('aria-expanded', String(show));
+    }
+
+    // With no session, a link to the login; with one, the avatar and its menu. The name comes
+    // from GitHub: it is written as text, never as HTML.
+    draw() {
+      const text = ACCOUNT[lang()];
+      if (!user) {
+        const link = document.createElement('a');
+        link.className = 'control';
+        link.setAttribute('aria-label', text.in);
+        link.title = text.in;
+        // The address of the page may have changed since the button was drawn.
+        const aim = () => { link.href = loginUrl(); };
+        ['pointerdown', 'focus', 'click'].forEach((type) => link.addEventListener(type, aim));
+        aim();
+        link.append(personIcon());
+        this.menu = null;
+        this.control = link;
+        this.holder.replaceChildren(link);
+        return;
+      }
+
+      if (this.menu) {
+        // Only the words change: the avatar is not loaded again and the menu stays as it is.
+        this.out.textContent = text.out;
+        return;
+      }
+
+      const control = document.createElement('button');
+      control.type = 'button';
+      control.className = 'control';
+      control.setAttribute('aria-haspopup', 'true');
+      control.setAttribute('aria-expanded', 'false');
+      control.setAttribute('aria-label', user.name);
+      control.title = user.name;
+      control.append(avatar(user.avatar));
+
+      const menu = document.createElement('div');
+      menu.className = 'menu';
+      menu.hidden = true;
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = user.name;
+      const form = document.createElement('form');
+      form.method = 'post';
+      form.action = LOGOUT;
+      const next = document.createElement('input');
+      next.type = 'hidden';
+      next.name = 'next';
+      next.value = location.href;
+      const out = document.createElement('button');
+      out.type = 'submit';
+      out.textContent = text.out;
+      form.append(next, out);
+      menu.append(name, form);
+
+      control.addEventListener('click', () => {
+        next.value = location.href;
+        this.open(menu.hidden);
+      });
+      this.control = control;
+      this.menu = menu;
+      this.out = out;
+      this.holder.replaceChildren(control, menu);
+    }
+  }
+
+  // Beside the first switcher of a page that has no <moilolon-account> of its own.
+  const place = () => {
+    const own = [...accounts].some((account) => !account.hasAttribute('fallback'));
+    switchers.forEach((switcher, index) => switcher.showAccount(!own && index === 0));
+  };
+
   class MoilolonNav extends HTMLElement {
     connectedCallback() {
-      if (this.shadowRoot) return;
+      switchers.push(this);
+      if (this.shadowRoot) {
+        place();
+        return;
+      }
       const current = SITES.find((site) => site.id === this.getAttribute('current')) || SITES[0];
       const root = this.attachShadow({ mode: 'open' });
       root.innerHTML = `<style>${STYLES}</style>
@@ -124,14 +290,11 @@
             <span class="host">${new URL(site.url).host}</span>
             ${site === current ? '<span class="here"></span>' : ''}
           </a>`).join('')}
-          <div class="account"></div>
         </nav>`;
 
       const button = root.querySelector('button');
       const panel = root.querySelector('.panel');
-      const account = root.querySelector('.account');
-      const label = () => LABEL[lang()];
-      let user = null;
+      const label = () => LABEL[(document.documentElement.lang || 'en').slice(0, 2)] || LABEL.en;
       const open = (show) => {
         panel.hidden = !show;
         button.setAttribute('aria-expanded', String(show));
@@ -141,23 +304,37 @@
         // The page may have changed language since the element was drawn.
         button.setAttribute('aria-label', `${current.title}. ${label()}`);
         panel.setAttribute('aria-label', label());
-        drawAccount(account, user);
         open(panel.hidden);
       });
-      document.addEventListener('click', (event) => { if (!event.composedPath().includes(this)) open(false); });
+      document.addEventListener('click', (event) => {
+        if (!event.composedPath().some((node) => node === button || node === panel)) open(false);
+      });
       this.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape' || panel.hidden) return;
         open(false);
         button.focus();
       });
-      drawAccount(account, user);
-      askSession().then((found) => {
-        if (!found) return;
-        user = found;
-        drawAccount(account, user);
-      });
+      place();
+    }
+
+    disconnectedCallback() {
+      switchers.splice(switchers.indexOf(this), 1);
+      place();
+    }
+
+    showAccount(show) {
+      if (show && !this.account) {
+        this.account = document.createElement('moilolon-account');
+        this.account.setAttribute('fallback', '');
+        this.shadowRoot.append(this.account);
+      } else if (!show && this.account) {
+        this.account.remove();
+        this.account = null;
+      }
     }
   }
 
+  // The account first: a page's own element is there before the switcher looks for it.
+  if (!customElements.get('moilolon-account')) customElements.define('moilolon-account', MoilolonAccount);
   if (!customElements.get('moilolon-nav')) customElements.define('moilolon-nav', MoilolonNav);
 })();
