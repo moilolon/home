@@ -17,8 +17,8 @@
 
 ## ✨ What this is
 
-A single page at the root of the domain. It is only a way in: a card per site that
-lives under it.
+A single page at the root of the domain. It is a way in: a card per site that
+lives under it, and the one sign-in they share.
 
 | | Site | What it is |
 |---|---|---|
@@ -51,7 +51,8 @@ The site switcher open, with the three sites under the domain.
 |---|---|---|
 | 🏠 | `src/app/` | The page: a card per site, with Vercel Web Analytics and Speed Insights, and its look, dark and light |
 | 🌗 | `src/lib/` | Theme, language and every text in English and Spanish |
-| 🧭 | `public/nav.js` | The `<moilolon-nav>` site switcher that the other sites load |
+| 🧭 | `public/nav.js` | The `<moilolon-nav>` site switcher that the other sites load, with the account |
+| 🔑 | `src/app/login/` and beside | The GitHub sign-in the sites share, sign-out and who is signed in |
 | 🖼️ | `assets/` | The cover, icon and social preview, drawn by `draw-images.ps1`, and the captures of the page in `screenshots/` |
 | 🗄️ | `supabase/` | The migrations and the sign-in settings of the Supabase project the sites share |
 | 🤖 | `.github/` | Checks on every pull request, a monthly link check and Dependabot |
@@ -69,6 +70,10 @@ The site switcher open, with the three sites under the domain.
 - **One switcher for every site.** `nav.js` defines the `<moilolon-nav>` element, the list
   of every site under the domain. The other sites load it from here, so a new site
   reaches all of them with nothing to publish there.
+- **One sign-in for every site.** With GitHub, at `/login`, and only for the accounts on a
+  list. The session is a cookie of the whole domain that JavaScript cannot read, made with
+  [`@moilolon/auth`](https://github.com/moilolon/auth). Only these routes run a function; the
+  page is still a file.
 - **Adding a site** is a card in `src/app/page.tsx`, its texts in `src/lib/strings.ts` and its
   entry in `public/nav.js`.
 
@@ -82,6 +87,8 @@ The site switcher open, with the three sites under the domain.
 | `moilolon-lang` | Cookie of `.moilolon.com` | `en` or `es`, shared with the other sites |
 | Browser storage | Local storage | The same two choices, used when the cookie is not available (locally) |
 | Node | Getting started | To run and build the site (the version in `package.json`) |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Environment (`.env.example`) | The Supabase project of the sign-in; the page builds and shows without them |
+| `AUTH_COOKIE_DOMAIN` | Production only | The domain of the session cookies |
 
 ---
 

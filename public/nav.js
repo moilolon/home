@@ -10,6 +10,10 @@
 // The colours come from the page: the text is inherited and the panel follows the
 // color-scheme. A page can set them with --moilolon-nav-surface, --moilolon-nav-text
 // and --moilolon-nav-border.
+//
+// The panel also has the account: "Sign in", or the name of whoever is signed in and "Sign out".
+// The login lives in home; /api/session is only asked when the moilolon-session cookie says
+// there may be a session, so a visitor without one causes no request.
 
 (() => {
   const SITES = [
@@ -18,6 +22,13 @@
     { id: 'dashboard', title: 'Dashboards', url: 'https://dashboard.moilolon.com/' },
   ];
   const LABEL = { en: 'Switch site', es: 'Cambiar de sitio' };
+  const ACCOUNT = { en: { in: 'Sign in', out: 'Sign out' }, es: { in: 'Entrar', out: 'Salir' } };
+  // The paths are joined to the host so that the link check does not visit them: /logout only
+  // takes a POST.
+  const HOME = 'https://moilolon.com';
+  const LOGIN = `${HOME}/login`;
+  const LOGOUT = `${HOME}/logout`;
+  const SESSION = `${HOME}/api/session`;
 
   const STYLES = `
     :host { position: relative; display: inline-block; font: inherit; color: inherit; }
@@ -43,7 +54,59 @@
     a:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
     .host { grid-column: 1; font: 400 12px ui-monospace, "Cascadia Code", Consolas, monospace; opacity: 0.6; }
     .here { grid-column: 2; grid-row: 1 / span 2; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: 0.7; }
+    .account { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--moilolon-nav-border, color-mix(in srgb, CanvasText 16%, transparent)); }
+    .account form { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 4px 10px; }
+    .name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .account button { margin: 0; padding: 4px 8px; opacity: 0.7; }
+    .account button:hover { opacity: 1; }
   `;
+
+  const lang = () => ((document.documentElement.lang || 'en').slice(0, 2) === 'es' ? 'es' : 'en');
+
+  // Signing in comes back to the page asking for it, unless it is one of the login's own.
+  const loginUrl = () => {
+    const url = new URL(LOGIN);
+    const own = location.origin === HOME && ['/login', '/no-access'].includes(location.pathname);
+    if (!own) url.searchParams.set('next', location.href);
+    return url.href;
+  };
+
+  // Draws the account entry. The name comes from GitHub: it is written as text, never as HTML.
+  const drawAccount = (account, user) => {
+    const text = ACCOUNT[lang()];
+    if (!user) {
+      const link = document.createElement('a');
+      link.href = loginUrl();
+      link.textContent = text.in;
+      account.replaceChildren(link);
+      return;
+    }
+    const form = document.createElement('form');
+    form.method = 'post';
+    form.action = LOGOUT;
+    const next = document.createElement('input');
+    next.type = 'hidden';
+    next.name = 'next';
+    next.value = location.href;
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = user.name;
+    const out = document.createElement('button');
+    out.type = 'submit';
+    out.textContent = text.out;
+    form.append(next, name, out);
+    account.replaceChildren(form);
+  };
+
+  const askSession = async () => {
+    if (!/(?:^|; )moilolon-session=/.test(document.cookie)) return null;
+    try {
+      const response = await fetch(SESSION, { credentials: 'include' });
+      return response.ok ? (await response.json()).user : null;
+    } catch {
+      return null;
+    }
+  };
 
   class MoilolonNav extends HTMLElement {
     connectedCallback() {
@@ -61,11 +124,14 @@
             <span class="host">${new URL(site.url).host}</span>
             ${site === current ? '<span class="here"></span>' : ''}
           </a>`).join('')}
+          <div class="account"></div>
         </nav>`;
 
       const button = root.querySelector('button');
       const panel = root.querySelector('.panel');
-      const label = () => LABEL[(document.documentElement.lang || 'en').slice(0, 2)] || LABEL.en;
+      const account = root.querySelector('.account');
+      const label = () => LABEL[lang()];
+      let user = null;
       const open = (show) => {
         panel.hidden = !show;
         button.setAttribute('aria-expanded', String(show));
@@ -75,6 +141,7 @@
         // The page may have changed language since the element was drawn.
         button.setAttribute('aria-label', `${current.title}. ${label()}`);
         panel.setAttribute('aria-label', label());
+        drawAccount(account, user);
         open(panel.hidden);
       });
       document.addEventListener('click', (event) => { if (!event.composedPath().includes(this)) open(false); });
@@ -82,6 +149,12 @@
         if (event.key !== 'Escape' || panel.hidden) return;
         open(false);
         button.focus();
+      });
+      drawAccount(account, user);
+      askSession().then((found) => {
+        if (!found) return;
+        user = found;
+        drawAccount(account, user);
       });
     }
   }
