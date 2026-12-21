@@ -19,16 +19,21 @@ export const initScript = `(function () {
     } catch (error) { return null; }
   }
   var lang = stored('lang');
-  if (lang !== 'en' && lang !== 'es') lang = (navigator.language || 'en').toLowerCase().indexOf('es') === 0 ? 'es' : 'en';
+  if (lang !== 'en' && lang !== 'es') {
+    lang = (navigator.language || 'en').toLowerCase().indexOf('es') === 0 ? 'es' : 'en';
+  }
   var theme = stored('theme');
-  if (theme !== 'light' && theme !== 'dark') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  if (theme !== 'light' && theme !== 'dark') {
+    theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
   root.lang = lang;
   root.dataset.theme = theme;
 })();`;
 
 // Runs at the end of <body>, still before the first paint: the labels the page builds in English
 // take the language of <html>, as main.js did. The texts are the ones of strings.ts.
-export const labelsScript = (labels: Record<Lang, { language: string; theme: string; sites: string }>) => `(function () {
+type Labels = Record<Lang, { language: string; theme: string; sites: string }>;
+export const labelsScript = (labels: Labels) => `(function () {
   var labels = ${JSON.stringify(labels)}[document.documentElement.lang] || null;
   if (!labels) return;
   var targets = { '#lang': labels.language, '#theme': labels.theme, '.bento': labels.sites };
@@ -58,7 +63,8 @@ export function choose(key: 'lang' | 'theme', value: string) {
 
   const host = window.location.hostname;
   if (host === SHARED_DOMAIN || host.endsWith(`.${SHARED_DOMAIN}`)) {
-    document.cookie = `moilolon-${key}=${value}; domain=.${SHARED_DOMAIN}; path=/; max-age=31536000; samesite=lax; secure`;
+    document.cookie = `moilolon-${key}=${value}; domain=.${SHARED_DOMAIN}; path=/; `
+      + 'max-age=31536000; samesite=lax; secure';
   }
   try {
     localStorage.setItem(key, value);
@@ -70,6 +76,9 @@ export function choose(key: 'lang' | 'theme', value: string) {
 // What the page says about itself lives on <html>: lang and data-theme are the state.
 export function subscribe(onChange: () => void) {
   const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang', 'data-theme'] });
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['lang', 'data-theme'],
+  });
   return () => observer.disconnect();
 }

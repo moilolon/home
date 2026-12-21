@@ -4,7 +4,8 @@ import type { DetailedHTMLProps, HTMLAttributes } from 'react';
 declare module 'react' {
   namespace JSX {
     interface IntrinsicElements {
-      'moilolon-nav': DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement> & { current?: string };
+      'moilolon-nav': DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement>
+        & { current?: string };
     }
   }
 }

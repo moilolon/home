@@ -17,7 +17,8 @@ function run({ cookie = '', stored = {}, language = 'en-US', dark = false }: Pag
   const storage = { getItem: (key: string) => stored[key] ?? null };
   const system = { language };
   const media = () => ({ matches: dark });
-  new Function('document', 'localStorage', 'navigator', 'matchMedia', initScript)(page, storage, system, media);
+  const script = new Function('document', 'localStorage', 'navigator', 'matchMedia', initScript);
+  script(page, storage, system, media);
   return { lang: root.lang, theme: root.dataset.theme };
 }
 
@@ -38,7 +39,10 @@ describe('initScript', () => {
 
   it('falls back to the browser storage, and ignores values it does not know', () => {
     assert.deepEqual(run({ stored: { lang: 'es', theme: 'dark' } }), { lang: 'es', theme: 'dark' });
-    assert.deepEqual(run({ cookie: 'moilolon-lang=de; moilolon-theme=blue', dark: true }), { lang: 'en', theme: 'dark' });
+    assert.deepEqual(
+      run({ cookie: 'moilolon-lang=de; moilolon-theme=blue', dark: true }),
+      { lang: 'en', theme: 'dark' },
+    );
   });
 });
 
@@ -58,9 +62,15 @@ describe('labelsScript', () => {
     const root = { lang: 'es' };
     const page = {
       documentElement: root,
-      querySelector: (selector: string) => ({ setAttribute: (_: string, value: string) => { set[selector] = value; } }),
+      querySelector: (selector: string) => ({
+        setAttribute: (_: string, value: string) => { set[selector] = value; },
+      }),
     };
     new Function('document', labelsScript(STRINGS))(page);
-    assert.deepEqual(set, { '#lang': 'Idioma', '#theme': 'Cambiar entre claro y oscuro', '.bento': 'Sitios' });
+    assert.deepEqual(set, {
+      '#lang': 'Idioma',
+      '#theme': 'Cambiar entre claro y oscuro',
+      '.bento': 'Sitios',
+    });
   });
 });

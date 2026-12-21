@@ -8,7 +8,13 @@ const eslintConfig = defineConfig([
   ...nextTypescript,
   // .github/scripts comes from workbench's templates as it is: its style is checked there.
   // public/nav.js is loaded by every site under the domain and is served byte for byte.
-  globalIgnores(['.next/**', 'node_modules/**', 'next-env.d.ts', '.github/scripts/**', 'public/nav.js']),
+  globalIgnores([
+    '.next/**',
+    'node_modules/**',
+    'next-env.d.ts',
+    '.github/scripts/**',
+    'public/nav.js',
+  ]),
   // Formatting through ESLint: `npm run lint -- --fix`.
   stylistic.configs.customize({
     indent: 2,

@@ -3,7 +3,8 @@
 import type { ReactNode } from 'react';
 
 // A card of the grid: it lights up under the pointer, whose position goes to CSS as --x and --y.
-export function Card({ href, className, children }: { href: string; className: string; children: ReactNode }) {
+type CardProps = { href: string; className: string; children: ReactNode };
+export function Card({ href, className, children }: CardProps) {
   return (
     <a
       className={`card ${className}`}

@@ -25,13 +25,18 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    // suppressHydrationWarning: lang and data-theme are set by the inline script before React hydrates
+    // suppressHydrationWarning: lang and data-theme are set by the inline script before React
+    // hydrates
     <html lang="en" suppressHydrationWarning>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-        {/* eslint-disable-next-line @next/next/no-page-custom-font -- the root layout is every page */}
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..800&family=Geist+Mono:wght@400..600&display=swap" />
+        {/* no-page-custom-font: the root layout is every page. */}
+        {/* eslint-disable-next-line @next/next/no-page-custom-font */}
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Geist:wght@400..800&family=Geist+Mono:wght@400..600&display=swap"
+        />
         {/* Theme and language are applied before the first paint, so the page does not flash. */}
         <script dangerouslySetInnerHTML={{ __html: initScript }} />
         {/* Defines <moilolon-nav>, the site switcher every site under the domain loads. */}

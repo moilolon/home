@@ -21,6 +21,11 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
 - `npm run dev` serves it, and `npm run lint`, `npm test` and `npm run build` are what the checks
   run. Lint is ESLint Stylistic as in portfolio, and `public/nav.js` is outside it: it is served
   byte for byte.
+- `/index.html` is kept: while the site was a folder served as it is, it was the page, and links
+  to it may be out there. `next.config.ts` rewrites it to `/` (the same page with a 200, not a
+  redirect), and Vercel serves the rewrite from its routes, so the page stays static. The other
+  files of that folder (`styles.css`, `main.js`) are gone and answer 404; `nav.js` and
+  `favicon.svg` are in `public/` at the same addresses.
 - Theme and language are kept in the domain cookies `moilolon-theme` (`light`, `dark`) and
   `moilolon-lang` (`en`, `es`); every site reads them before its own saved settings and writes
   them on a change.
@@ -40,12 +45,14 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
   in the `SITES` list of `public/nav.js`.
 - `.github/workflows/checks.yml` (job `checks`, the status the `main` ruleset requires) runs on
   every pull request: lint, tests and build, `node --check public/nav.js` (the only check of that
-  file: it is outside lint and the build does not read it), and lychee `--offline` on the local links and files of
-  the page the build writes (`.next/server/app/index.html`), `public/nav.js` and the README.
+  file: it is outside lint and the build does not read it), and lychee `--offline` on the local
+  links and files of the page the build writes (`.next/server/app/index.html`), `public/nav.js`
+  and the README; and, with `next start`, that `/index.html` answers 200 with the same bytes as `/`.
 - `.github/workflows/links.yml` builds the page and checks with lychee that its links, those of
   `public/nav.js` and the README still answer: on the 1st of each month and on a pull request that
   touches `src/`, them or itself. A link that cannot be checked (a request-only host) goes in
-  its `--exclude` list. A 429 counts as an answer: Vercel's bot checkpoint gives it to the runners on the moilolon.com sites.
+  its `--exclude` list. A 429 counts as an answer: Vercel's bot checkpoint gives it to the
+  runners on the moilolon.com sites.
 
 ## `nav.js`
 
