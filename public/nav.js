@@ -28,7 +28,10 @@
     { id: 'dashboard', title: 'Dashboards', url: 'https://dashboard.moilolon.com/' },
   ];
   const LABEL = { en: 'Switch site', es: 'Cambiar de sitio' };
-  const ACCOUNT = { en: { in: 'Sign in', out: 'Sign out' }, es: { in: 'Entrar', out: 'Salir' } };
+  const ACCOUNT = {
+    en: { in: 'Sign in', out: 'Sign out', of: 'Account' },
+    es: { in: 'Entrar', out: 'Salir', of: 'Cuenta' },
+  };
   // The paths are joined to the host so that the link check does not visit them: /logout only
   // takes a POST.
   const HOME = 'https://moilolon.com';
@@ -37,7 +40,7 @@
   const SESSION = `${HOME}/api/session`;
 
   const STYLES = `
-    :host { position: relative; display: inline-block; font: inherit; color: inherit; }
+    :host { position: relative; display: inline-block; font: inherit; color: inherit; white-space: nowrap; }
     button {
       all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 0.35em;
       font: inherit; color: inherit; cursor: pointer; white-space: nowrap;
@@ -67,7 +70,7 @@
   const ACCOUNT_STYLES = `
     :host { position: relative; display: inline-block; width: 36px; height: 36px; flex: none; vertical-align: middle; }
     :host([hidden]) { display: none; }
-    :host([fallback]) { margin: -8px 0 -8px 12px; }
+    :host([fallback]) { margin: -8px 0 -8px 8px; }
     .control {
       all: unset; box-sizing: border-box; display: grid; place-items: center; width: 36px; height: 36px;
       border-radius: 50%; overflow: hidden; cursor: pointer;
@@ -92,6 +95,11 @@
     form { display: grid; margin: 0; }
     .menu button { all: unset; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
     .menu button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+    /* The narrowest phones: a site's bar has no room to spare beside its switcher. */
+    @media (max-width: 359px) {
+      :host([fallback]), :host([fallback]) .control { width: 32px; height: 32px; }
+      :host([fallback]) { margin-left: 4px; }
+    }
   `;
 
   // One session for every account button of the page, asked once.
@@ -197,6 +205,28 @@
       if (!this.menu) return;
       this.menu.hidden = !show;
       this.control.setAttribute('aria-expanded', String(show));
+      if (show) this.fit();
+    }
+
+    // The menu hangs from the button: moved sideways when that would leave the window.
+    // With margins and not a transform, which would leave the page as wide as before.
+    fit() {
+      const gap = 8;
+      this.menu.style.marginLeft = '';
+      this.menu.style.marginRight = '';
+      const { left, right } = this.menu.getBoundingClientRect();
+      const width = document.documentElement.clientWidth;
+      const shift = Math.max(gap - left, Math.min(0, width - gap - right));
+      if (!shift) return;
+      // One of the two counts: the side the menu hangs from.
+      this.menu.style.marginLeft = `${shift}px`;
+      this.menu.style.marginRight = `${-shift}px`;
+    }
+
+    // The accessible name and the tooltip of the button.
+    label(words) {
+      this.control.setAttribute('aria-label', words);
+      this.control.title = words;
     }
 
     // With no session, a link to the login; with one, the avatar and its menu. The name comes
@@ -206,8 +236,6 @@
       if (!user) {
         const link = document.createElement('a');
         link.className = 'control';
-        link.setAttribute('aria-label', text.in);
-        link.title = text.in;
         // The address of the page may have changed since the button was drawn.
         const aim = () => { link.href = loginUrl(); };
         ['pointerdown', 'focus', 'click'].forEach((type) => link.addEventListener(type, aim));
@@ -215,6 +243,7 @@
         link.append(personIcon());
         this.menu = null;
         this.control = link;
+        this.label(text.in);
         this.holder.replaceChildren(link);
         return;
       }
@@ -222,6 +251,7 @@
       if (this.menu) {
         // Only the words change: the avatar is not loaded again and the menu stays as it is.
         this.out.textContent = text.out;
+        this.label(`${text.of}: ${user.name}`);
         return;
       }
 
@@ -230,8 +260,6 @@
       control.className = 'control';
       control.setAttribute('aria-haspopup', 'true');
       control.setAttribute('aria-expanded', 'false');
-      control.setAttribute('aria-label', user.name);
-      control.title = user.name;
       control.append(avatar(user.avatar));
 
       const menu = document.createElement('div');
@@ -260,6 +288,7 @@
       this.control = control;
       this.menu = menu;
       this.out = out;
+      this.label(`${text.of}: ${user.name}`);
       this.holder.replaceChildren(control, menu);
     }
   }

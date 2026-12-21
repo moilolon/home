@@ -28,6 +28,9 @@ class Element {
   method = '';
   hidden = false;
   focused = false;
+  clientWidth = 1024;
+  style: Record<string, string> = {};
+  box = { left: 0, right: 0 };
   shadowRoot: Element | null = null;
 
   append(...nodes: Element[]) {
@@ -64,6 +67,7 @@ class Element {
   }
 
   focus() { this.focused = true; }
+  getBoundingClientRect() { return this.box; }
 
   emit(type: string, event: Record<string, unknown> = {}) {
     for (const listener of this.listeners[type] ?? []) {
@@ -100,7 +104,7 @@ async function load({ cookie = '', user = null, lang = 'en', own = false }: {
 
   const page = Object.assign(new Element(), {
     cookie,
-    documentElement: { lang },
+    documentElement: { lang, clientWidth: 320 },
     createElement(tag: string) {
       const element = types[tag] ? new types[tag]() : new Element();
       element.tag = tag;
@@ -215,7 +219,8 @@ describe('nav.js account button', () => {
     const page = await load({ cookie: signedIn, user: owner });
     const [button] = page.controls();
     assert.equal(button.getAttribute('aria-expanded'), 'false');
-    assert.equal(button.getAttribute('aria-label'), '<img src=x>');
+    assert.equal(button.getAttribute('aria-label'), 'Account: <img src=x>');
+    assert.equal(button.title, 'Account: <img src=x>');
     assert.equal(button.children[0].tag, 'img');
     assert.equal(button.children[0].src, owner.avatar);
     const [name] = page.find('span');
@@ -228,6 +233,26 @@ describe('nav.js account button', () => {
     assert.equal(out.textContent, 'Sign out');
     page.speak('es');
     assert.equal(out.textContent, 'Salir');
+    assert.equal(button.getAttribute('aria-label'), 'Cuenta: <img src=x>');
+    assert.equal(button.title, 'Cuenta: <img src=x>');
+  });
+
+  it('keeps the menu inside the window', async () => {
+    const page = await load({ cookie: signedIn, user: owner });
+    const [button] = page.controls();
+    const menu = page.find('div').find((element) => element.className === 'menu')!;
+    // The window of the fake page is 320 wide, with 8 to spare at each side
+    const cases: [number, number, string][] = [
+      [153, 347, '-35px'],
+      [-40, 160, '48px'],
+      [60, 260, ''],
+    ];
+    for (const [left, right, shift] of cases) {
+      menu.box = { left, right };
+      button.emit('click');
+      assert.equal(menu.style.marginLeft, shift, `${left} to ${right}`);
+      button.emit('click');
+    }
   });
 
   it('opens and closes the menu: click, Escape back to the button, click outside', async () => {

@@ -71,7 +71,8 @@ It also defines `<moilolon-account>`, a round button for the right end of a site
 puts it after the theme button, in `src/components/controls.tsx`): without a session a person
 icon that links to the login, with one the GitHub avatar (only ever the `src` of an image, from
 `https`) and a menu with the name, written as text, and "Sign out" (a `POST` to home's
-`/logout`). A page without the element gets the same button beside its switcher, never both.
+`/logout`). A page without the element gets the same button beside its switcher, never both, on the same
+line (smaller under 360px); its menu is moved to stay inside the window.
 `/api/session` is asked once per page and only when the `moilolon-session` cookie is there. Its
 URLs are joined from `HOME`, so that the link check does not visit them. `src/lib/nav.test.ts`
 checks it. Text
