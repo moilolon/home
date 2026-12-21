@@ -14,8 +14,8 @@ it. What is built is what `main` holds; this file is the plan for the rest.
 2. `nav.js` is loaded by every site under the domain (`CLAUDE.md`, *`nav.js`*). Changing its tag,
    its attribute or its CSS variables changes those sites, which are outside this repository: it
    waits for the owner by the common rule (`.claude/rules/orchestration.md`).
-3. Every text the page shows is in English and Spanish (`src/lib/strings.ts`; the switcher's label, in
-   `nav.js`).
+3. Every text the page shows is in English and Spanish (`src/lib/strings.ts`; the switcher's
+   label, in `nav.js`).
 4. Theme and language live in the domain cookies every site reads and writes (`CLAUDE.md`,
    *Structure*). Changing their names or their values changes those sites, which are outside this
    repository: it waits for the owner by the same rule.
@@ -38,10 +38,10 @@ A phase that finds one of these facts wrong, or a new one, corrects this list in
 ## 3. Shape
 
 Where everything is: `CLAUDE.md`, *Structure*. A phase that adds a site adds its card
-(`src/app/page.tsx`), its texts (`src/lib/strings.ts`) and its entry in `SITES` (`public/nav.js`): lines added to shared
-files, so two such phases conflict only there and both are kept. A phase that rewrites `public/nav.js` or
-`src/app/globals.css` rewrites a shared file: `.claude/rules/orchestration.md`, *A phase*, says what that
-asks of it.
+(`src/app/page.tsx`), its texts (`src/lib/strings.ts`) and its entry in `SITES`
+(`public/nav.js`): lines added to shared files, so two such phases conflict only there and both
+are kept. A phase that rewrites `public/nav.js` or `src/app/globals.css` rewrites a shared file:
+`.claude/rules/orchestration.md`, *A phase*, says what that asks of it.
 
 ## 4. How a phase is proven and merged
 

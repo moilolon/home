@@ -2,7 +2,8 @@ name: Run the checks
 
 # What a pull request must pass: lint, tests and build, and the local links and files of the page
 # the build writes. The job "checks" is the status the main ruleset requires. public/nav.js is
-# loaded by every site under moilolon.com, so its links are looked at too. Links to other sites
+# loaded by every site under moilolon.com and is outside lint and the build, so it must parse
+# (node --check) and its links are looked at too. Links to other sites
 # are links.yml's, monthly: they break from outside, not here. Two caches, both saved from main
 # and shared with every branch: npm's downloads (setup-node) and Next.js's build cache
 # (.next/cache).
@@ -40,6 +41,10 @@ jobs:
 
       # The build is the type check, and it writes the page.
       - run: npm run build
+
+      # nav.js is served as it is: nothing else reads it before the other sites load it.
+      - name: nav.js parses
+        run: node --check public/nav.js
 
       # The page the build wrote is served from public/ and /_next/, so absolute links are
       # looked for in public/ and the build's own files are not checked.

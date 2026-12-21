@@ -26,6 +26,18 @@ export const initScript = `(function () {
   root.dataset.theme = theme;
 })();`;
 
+// Runs at the end of <body>, still before the first paint: the labels the page builds in English
+// take the language of <html>, as main.js did. The texts are the ones of strings.ts.
+export const labelsScript = (labels: Record<Lang, { language: string; theme: string; sites: string }>) => `(function () {
+  var labels = ${JSON.stringify(labels)}[document.documentElement.lang] || null;
+  if (!labels) return;
+  var targets = { '#lang': labels.language, '#theme': labels.theme, '.bento': labels.sites };
+  for (var selector in targets) {
+    var element = document.querySelector(selector);
+    if (element) element.setAttribute('aria-label', targets[selector]);
+  }
+})();`;
+
 export function readLang(): Lang {
   return document.documentElement.lang === 'es' ? 'es' : 'en';
 }

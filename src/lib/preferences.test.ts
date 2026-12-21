@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { initScript } from './preferences.ts';
+import { initScript, labelsScript } from './preferences.ts';
 import { LANGS, STRINGS } from './strings.ts';
 
 interface Page {
@@ -49,5 +49,18 @@ describe('STRINGS', () => {
     for (const lang of LANGS) {
       for (const text of Object.values(STRINGS[lang])) assert.notEqual(text.trim(), '');
     }
+  });
+});
+
+describe('labelsScript', () => {
+  it('puts the labels of the page language on the switch, the theme button and the grid', () => {
+    const set: Record<string, string> = {};
+    const root = { lang: 'es' };
+    const page = {
+      documentElement: root,
+      querySelector: (selector: string) => ({ setAttribute: (_: string, value: string) => { set[selector] = value; } }),
+    };
+    new Function('document', labelsScript(STRINGS))(page);
+    assert.deepEqual(set, { '#lang': 'Idioma', '#theme': 'Cambiar entre claro y oscuro', '.bento': 'Sitios' });
   });
 });

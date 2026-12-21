@@ -1,7 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import { Analytics } from '@vercel/analytics/next';
 import { SpeedInsights } from '@vercel/speed-insights/next';
-import { initScript } from '@/lib/preferences';
+import { initScript, labelsScript } from '@/lib/preferences';
+import { STRINGS } from '@/lib/strings';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -38,6 +39,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       </head>
       <body>
         {children}
+        <script dangerouslySetInnerHTML={{ __html: labelsScript(STRINGS) }} />
         {/* Vercel Web Analytics and Speed Insights. Both are enabled per project in Vercel. */}
         <Analytics />
         <SpeedInsights />

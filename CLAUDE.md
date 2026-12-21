@@ -39,13 +39,13 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
 - **Adding a site:** its card in `src/app/page.tsx`, its texts in `src/lib/strings.ts` and its entry
   in the `SITES` list of `public/nav.js`.
 - `.github/workflows/checks.yml` (job `checks`, the status the `main` ruleset requires) runs on
-  every pull request: lint, tests and build, and lychee `--offline` on the local links and files of
+  every pull request: lint, tests and build, `node --check public/nav.js` (the only check of that
+  file: it is outside lint and the build does not read it), and lychee `--offline` on the local links and files of
   the page the build writes (`.next/server/app/index.html`), `public/nav.js` and the README.
 - `.github/workflows/links.yml` builds the page and checks with lychee that its links, those of
   `public/nav.js` and the README still answer: on the 1st of each month and on a pull request that
-  touches `src/`, them or itself. A
-  link that cannot be checked (a request-only host) goes in its `--exclude` list. A 429 counts
-  as an answer: Vercel's bot checkpoint gives it to the runners on the moilolon.com sites.
+  touches `src/`, them or itself. A link that cannot be checked (a request-only host) goes in
+  its `--exclude` list. A 429 counts as an answer: Vercel's bot checkpoint gives it to the runners on the moilolon.com sites.
 
 ## `nav.js`
 
