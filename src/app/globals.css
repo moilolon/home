@@ -1,5 +1,5 @@
 /* moilolon.com: one page, dark first. Colours are named by role and change in one
-   place between dark and light; main.js sets data-theme on <html>. */
+   place between dark and light; a script in <head> sets data-theme on <html>. */
 
 :root {
   color-scheme: dark;
@@ -89,7 +89,8 @@ moilolon-nav { font: 500 14px var(--mono); color: var(--text-2); --moilolon-nav-
 .switch { display: inline-flex; padding: 3px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); backdrop-filter: blur(10px); }
 .switch button { font: 500 12px var(--mono); color: var(--text-3); background: none; border: 0; border-radius: 999px; padding: 5px 11px; cursor: pointer; }
 .switch button:hover { color: var(--text); }
-.switch button.current { background: var(--text); color: var(--bg); }
+:root[lang="en"] .switch button[data-lang="en"],
+:root[lang="es"] .switch button[data-lang="es"] { background: var(--text); color: var(--bg); }
 
 .icon-button { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--text-2); cursor: pointer; backdrop-filter: blur(10px); }
 .icon-button:hover { color: var(--text); border-color: var(--border-strong); }
@@ -187,3 +188,8 @@ footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: s
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Every text is in the page once per language; the one of <html lang> shows. */
+[data-lang-text] { display: none; }
+:root[lang="en"] [data-lang-text="en"],
+:root[lang="es"] [data-lang-text="es"] { display: contents; }

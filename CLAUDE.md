@@ -1,7 +1,8 @@
 # moilolon.com — Project Memory
 
-Static home page at the root of the domain, served by Vercel from `main` with no build step. It
-also serves `nav.js`, the site switcher every site under the domain loads.
+Home page at the root of the domain: Next.js 16 (App Router, TypeScript), built by Vercel from
+`main`; the page is static, written at build with no function. It also serves `nav.js`, the site
+switcher every site under the domain loads.
 
 `README.md` is the cover for visitors, laid out like every moilolon repo: *What this is*, *How
 it works*, *Getting started* and the shared footer, with no folder tree, long code or roadmap.
@@ -10,16 +11,28 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
 
 ## Structure
 
-- `index.html` (the page, a `<a class="card">` per site; `half` and `tall` set how much of the
-  grid it takes), `styles.css`, `main.js` (theme, language and the texts the page shows, once
-  per language, asked for with `data-i18n`; the switcher's label is in `nav.js`, and the
-  `<title>` and the meta descriptions are in English only), `nav.js`, `favicon.svg`.
+- `src/app/page.tsx` (the page, a `<Card>` per site; `half` and `tall` set how much of the grid it
+  takes), `src/app/layout.tsx` (the `<head>`, the metadata and Vercel Web Analytics and Speed
+  Insights), `src/app/globals.css`, `src/components/`, `src/lib/strings.ts` (the texts the page
+  shows, once per language, written by `<Text>` and shown by the CSS according to `<html lang>`;
+  the switcher's label is in `nav.js`, and the `<title>` and the meta descriptions are in English
+  only), `src/lib/preferences.ts` (theme and language: the script inlined in `<head>` that sets
+  them before the first paint, and saving them), `public/nav.js` and `public/favicon.svg`.
+- `npm run dev` serves it, and `npm run lint`, `npm test` and `npm run build` are what the checks
+  run. Lint is ESLint Stylistic as in portfolio, and `public/nav.js` is outside it: it is served
+  byte for byte.
+- `/index.html` is kept: while the site was a folder served as it is, it was the page, and links
+  to it may be out there. `next.config.ts` rewrites it to `/` (the same page with a 200, not a
+  redirect), and Vercel serves the rewrite from its routes, so the page stays static. The other
+  files of that folder (`styles.css`, `main.js`) are gone and answer 404; `nav.js` and
+  `favicon.svg` are in `public/` at the same addresses.
 - Theme and language are kept in the domain cookies `moilolon-theme` (`light`, `dark`) and
   `moilolon-lang` (`en`, `es`); every site reads them before its own saved settings and writes
   them on a change.
 - `assets/screenshots.json` says how `capture.js` of the moilolon/workbench repo
   (`node capture.js <this folder> --apply`, run from workbench's checkout)
-  takes the captures of the page (the folder served as it is, Chrome without a window, in English):
+  takes the captures of the page (built and started with a command, Chrome without a window, in
+  English):
   `cover.png` (narrow, dark) and the README's `page-` and `switcher-` pairs, `-light` and `-dark`
   (the second with the `<moilolon-nav>` switcher open, by `click`), in `assets/screenshots/`. Take
   them again when the page changes.
@@ -28,19 +41,24 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
   `Draw-Screenshot`), the icon (`icon.png`, also the project's icon in Orca) and the GitHub social
   preview (`social-preview.png`, uploaded by hand in Settings); take the captures again first, then
   redraw it when what it shows changes.
-- **Adding a site:** its card in `index.html`, its texts in `main.js` and its entry in the
-  `SITES` list of `nav.js`.
+- **Adding a site:** its card in `src/app/page.tsx`, its texts in `src/lib/strings.ts` and its entry
+  in the `SITES` list of `public/nav.js`.
 - `.github/workflows/checks.yml` (job `checks`, the status the `main` ruleset requires) runs on
-  every pull request: `node --check` on the scripts and lychee `--offline` on the local links and
-  files of `index.html`, `nav.js` and the README.
-- `.github/workflows/links.yml` checks with lychee that the links of `index.html`, `nav.js` and
-  the README still answer: on the 1st of each month and on a pull request that touches them. A
-  link that cannot be checked (a request-only host) goes in its `--exclude` list. A 429 counts
-  as an answer: Vercel's bot checkpoint gives it to the runners on the moilolon.com sites.
+  every pull request: lint, tests and build, `node --check public/nav.js` (the only check of that
+  file: it is outside lint and the build does not read it), and lychee `--offline` on the local
+  links and files of the page the build writes (`.next/server/app/index.html`), `public/nav.js`
+  and the README; and, with `next start`, that `/index.html` answers 200 with the same bytes as `/`.
+- `.github/workflows/links.yml` builds the page and checks with lychee that its links, those of
+  `public/nav.js` and the README still answer: on the 1st of each month and on a pull request that
+  touches `src/`, them or itself. A link that cannot be checked (a request-only host) goes in
+  its `--exclude` list. A 429 counts as an answer: Vercel's bot checkpoint gives it to the
+  runners on the moilolon.com sites.
 
 ## `nav.js`
 
-Defines `<moilolon-nav>`, loaded by every site from `https://moilolon.com/nav.js`:
+Defines `<moilolon-nav>`, loaded by every site from `https://moilolon.com/nav.js`. The file is
+`public/nav.js`, which Next.js serves at `/nav.js` as it is, byte for byte: do not format it or
+move it, and keep its URL:
 
 ```html
 <script src="https://moilolon.com/nav.js" defer></script>
