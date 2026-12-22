@@ -71,7 +71,8 @@ It also defines `<moilolon-account>`, a round button for the right end of a site
 puts it after the theme button, in `src/components/controls.tsx`): without a session a person
 icon that links to the login, with one the GitHub avatar (only ever the `src` of an image, from
 `https`) and a menu with the name, written as text, and "Sign out" (a `POST` to home's
-`/logout`). A page without the element gets the same button beside its switcher, never both, on the same
+`/logout`). A page without the element gets the same button beside its switcher, never both (and none when
+the switcher says `account="none"`: the page draws its own entry), on the same
 line (smaller under 360px); its menu is moved to stay inside the window, sideways and
 above the button when it does not fit below, when it opens and when the window is resized.
 `/api/session` is asked once per page and only when the `moilolon-session` cookie is there. Its
@@ -90,6 +91,9 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   answers 405), `/no-access` (static) and `/api/session` (who is signed in: name, avatar and
   role, or nobody; no cache, and CORS with credentials only for the exact origin of an allowed
   host). home has no private route.
+- The back link of `/login` names the site `next` belongs to and goes to its root (not the page,
+  which may be private); `src/lib/sites.ts` reads the names from `SITES` in `public/nav.js`, so
+  its entries keep their one-line form.
 - `src/proxy.ts` (beside `src/app/`, where Next.js looks for it) renews the session, only on
   `/login`, `/auth/*`, `/logout` and `/api/session`; its matcher is a literal.
 - Cookies of the login besides the session: `moilolon-session` (readable, no secret: what

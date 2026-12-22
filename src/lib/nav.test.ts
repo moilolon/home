@@ -91,11 +91,12 @@ class Element {
 }
 
 // Runs public/nav.js against a fake page of dashboard.
-async function load({ cookie = '', user = null, lang = 'en', own = false }: {
+async function load({ cookie = '', user = null, lang = 'en', own = false, account }: {
   cookie?: string;
   user?: { name: string; avatar: string | null } | null;
   lang?: string;
   own?: boolean;
+  account?: string;
 } = {}) {
   const requests: [string, unknown][] = [];
   const types: Record<string, new () => Element> = {};
@@ -125,6 +126,7 @@ async function load({ cookie = '', user = null, lang = 'en', own = false }: {
   };
   const add = (tag: string) => {
     const element = page.createElement(tag);
+    if (tag === 'moilolon-nav' && account) element.setAttribute('account', account);
     body.append(element);
     return element;
   };
@@ -200,6 +202,16 @@ describe('nav.js account button', () => {
     own.remove();
     assert.ok(page.find('moilolon-account')[0].hasAttribute('fallback'));
     assert.equal(page.controls().length, 1);
+  });
+
+  it('adds no button, and asks nothing, on a page with account="none"', async () => {
+    const page = await load({ account: 'none', cookie: signedIn, user: owner });
+    assert.deepEqual(page.find('moilolon-account'), []);
+    assert.deepEqual(page.requests, []);
+    // Nor when a second switcher, without the attribute, arrives
+    page.add('moilolon-nav');
+    await page.settle();
+    assert.deepEqual(page.requests, []);
   });
 
   it('draws one button when the element was already in the page', async () => {

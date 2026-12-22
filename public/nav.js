@@ -15,11 +15,16 @@
 //
 //   <moilolon-account></moilolon-account>
 //
-// A page without it gets the same button beside the site switcher, so there is always one. It
-// takes the text colour and the variables above; --moilolon-account-border,
-// --moilolon-account-border-hover and --moilolon-account-background dress the circle. The login
-// lives in home; /api/session is only asked when the moilolon-session cookie says there may be a
-// session, so a visitor without one causes no request.
+// A page without it gets the same button beside the site switcher, so there is always one, unless
+// the page draws its own account entry and says so on the switcher:
+//
+//   <moilolon-nav current="dashboard" account="none"></moilolon-nav>
+//
+// Then no button is added and /api/session is not asked for one. The button takes the text colour
+// and the variables above; --moilolon-account-border, --moilolon-account-border-hover and
+// --moilolon-account-background dress the circle. The login lives in home; /api/session is only
+// asked when the moilolon-session cookie says there may be a session, so a visitor without one
+// causes no request.
 
 (() => {
   const SITES = [
@@ -222,7 +227,7 @@
     fit() {
       const gap = 8;
       const { style } = this.menu;
-      ['marginLeft', 'marginRight', 'marginTop', 'marginBottom', 'top', 'bottom'].forEach((name) => { style[name] = ''; });
+      ['marginLeft', 'marginRight', 'marginBottom', 'top', 'bottom'].forEach((name) => { style[name] = ''; });
       const { left, right } = this.menu.getBoundingClientRect();
       const width = document.documentElement.clientWidth;
       const shift = Math.max(gap - left, Math.min(0, width - gap - right));
@@ -242,7 +247,7 @@
       // What the menu can take on each side, past its distance to the button and to the edge.
       const below = document.documentElement.clientHeight - button.bottom - 2 * gap;
       const above = button.top - 2 * gap;
-      if (height <= below || (height > above && below >= above)) return;
+      if (height <= below || below >= above) return;
       this.menu.style.top = 'auto';
       this.menu.style.bottom = `calc(100% + ${gap}px)`;
       // Never off the top of the window: over the button when there is no room above it.
@@ -319,9 +324,11 @@
     }
   }
 
-  // Beside the first switcher of a page that has no <moilolon-account> of its own.
+  // Beside the first switcher of a page that has no <moilolon-account> of its own and no
+  // account="none".
   const place = () => {
-    const own = [...accounts].some((account) => !account.hasAttribute('fallback'));
+    const own = [...accounts].some((account) => !account.hasAttribute('fallback'))
+      || switchers.some((switcher) => switcher.getAttribute('account') === 'none');
     switchers.forEach((switcher, index) => switcher.showAccount(!own && index === 0));
   };
 
