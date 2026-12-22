@@ -89,20 +89,42 @@ const linesOf = (response: Response, name: string) =>
   setCookies(response).filter((line) => line.startsWith(`${name}=`));
 
 /**
- * The exact lines with which @moilolon/auth removes a cookie. With AUTH_COOKIE_DOMAIN there are
+ * The exact lines with which @moilolon/auth, and home for its own, removes a cookie. With AUTH_COOKIE_DOMAIN there are
  * two, in this order: the one of the host alone, from before the domain was set, and the one of
  * the domain. To the browser they are different cookies.
  */
-function removalLines(name: string, scoped: boolean) {
+function removalLines(name: string, scoped: boolean, { path = '/', httpOnly = true } = {}) {
   const line = (domain: string) =>
-    `${name}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; ${domain}Secure; HttpOnly; SameSite=lax`;
+    `${name}=; Path=${path}; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; ${domain}Secure; ${httpOnly ? 'HttpOnly; ' : ''}SameSite=lax`;
   return scoped ? [line(''), line('Domain=.moilolon.com; ')] : [line('')];
 }
+
+const markerRemoval = (scoped: boolean) =>
+  removalLines('moilolon-session', scoped, { httpOnly: false });
+const nextRemoval = (scoped: boolean) =>
+  removalLines('moilolon-next', scoped, { path: '/auth' });
 
 function verifiersGone(response: Response, scoped: boolean) {
   for (const name of verifiers) {
     assert.deepEqual(linesOf(response, name), removalLines(name, scoped));
   }
+}
+
+/**
+ * What a browser keeps after the `Set-Cookie` lines, in order. A cookie is its name, domain and
+ * path: the one of the host alone (no `Domain`) and the one of the domain are two.
+ */
+function afterLines(jar: Set<string>, lines: string[]) {
+  const left = new Set(jar);
+  for (const line of lines) {
+    const [pair, ...attributes] = line.split('; ');
+    const of = (key: string) =>
+      attributes.find((each) => each.startsWith(`${key}=`))?.slice(key.length + 1);
+    const cookie = [pair.split('=')[0], of('Domain') ?? 'host', of('Path')].join('|');
+    if (of('Max-Age') === '0') left.delete(cookie);
+    else left.add(cookie);
+  }
+  return [...left];
 }
 
 /** Runs a test with AUTH_COOKIE_DOMAIN, as in Production, and without it, as on a preview. */
@@ -165,12 +187,12 @@ describe('/api/session', () => {
     assert.deepEqual(await ask(undefined, null).json(), { user: null });
   });
 
-  it('removes the marker when the session cookies are gone, not when they are still there', () => {
+  eachCookieDomain('removes the marker when the session is gone, not when it is still there', async (scoped) => {
     const gone = sessionResponse(
       request('/api/session', { cookies: { 'moilolon-session': '1' } }),
       null,
     );
-    assert.ok(removed(gone, 'moilolon-session'));
+    assert.deepEqual(setCookies(gone), markerRemoval(scoped));
     // After a 429 the token cannot be verified but the cookie stays
     const kept = sessionResponse(request('/api/session', { cookies: signedIn() }), null);
     assert.deepEqual(setCookies(kept), []);
@@ -194,10 +216,26 @@ describe('/logout', () => {
     assert.equal(response.headers.get('location'), 'https://dashboard.moilolon.com/groceries');
     assert.deepEqual(setCookies(response), [
       ...removalLines('sb-fake-auth-token', scoped),
-      // The marker is home's own cookie: one removal, with the domain it was set with
-      `moilolon-session=; Path=/; Max-Age=0; ${scoped ? 'Domain=.moilolon.com; ' : ''}Secure; SameSite=lax`,
+      ...markerRemoval(scoped),
     ]);
     assert.ok(asked.some((url) => url.includes('/auth/v1/logout')));
+  });
+
+  it('leaves nothing in a browser that holds every cookie twice', async () => {
+    // Of the host alone, from before AUTH_COOKIE_DOMAIN was set, and of the domain
+    const held = {
+      ...signedIn(),
+      ...Object.fromEntries(verifiers.map((name) => [name, stored('verifier')])),
+    };
+    const once = Object.entries(held).map(([name, value]) => `${name}=${value}`);
+    const response = await logout.POST(request('/logout', {
+      method: 'POST',
+      headers: { cookie: [...once, ...once].join('; ') },
+    }));
+    const jar = new Set(['host', '.moilolon.com'].flatMap((domain) =>
+      Object.keys(held).map((name) => `${name}|${domain}|/`)));
+    assert.equal(jar.size, 10);
+    assert.deepEqual(afterLines(jar, setCookies(response)), []);
   });
 
   eachCookieDomain('removes the verifiers of a sign-in left halfway', async (scoped) => {
@@ -267,6 +305,12 @@ describe('/auth/signin', () => {
     const cookies = setCookies(response).join('\n');
     assert.match(cookies, /sb-fake-auth-token-code-verifier=base64-/);
     assert.match(cookies, /moilolon-next=https%3A%2F%2Fdashboard\.moilolon\.com%2Fmessages/);
+    assert.equal(linesOf(response, 'moilolon-next').length, 1);
+  });
+
+  eachCookieDomain('forgets the next of an earlier sign-in when there is none', async (scoped) => {
+    const response = await signin(request('/auth/signin', { method: 'POST' }));
+    assert.deepEqual(linesOf(response, 'moilolon-next'), nextRemoval(scoped));
   });
 });
 
@@ -348,12 +392,18 @@ describe('/auth/callback', () => {
     const success = await end('code=abc');
     verifiersGone(success, scoped);
     assert.ok(!removed(success, 'sb-fake-auth-token'));
+    // The marker is set and nothing removes it, before or after
+    const marker = linesOf(success, 'moilolon-session');
+    assert.equal(marker.length, 1);
+    assert.match(marker[0], /^moilolon-session=1;/);
+    assert.deepEqual(linesOf(success, 'moilolon-next'), nextRemoval(scoped));
 
     answer = () => Response.json({ code: 400, msg: 'bad code' }, { status: 400 });
     for (const query of ['code=abc', 'error=access_denied', '']) {
       const response = await end(query);
       verifiersGone(response, scoped);
       assert.ok(!removed(response, 'sb-fake-auth-token'), query);
+      assert.deepEqual(linesOf(response, 'moilolon-next'), nextRemoval(scoped));
     }
   });
 

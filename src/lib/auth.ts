@@ -24,10 +24,31 @@ const NEXT_MAX_LENGTH = 2000;
 function cookieScope() {
   const domain = process.env.AUTH_COOKIE_DOMAIN?.trim() || undefined;
   return {
-    ...(domain ? { domain } : {}),
+    domain,
     secure: !(process.env.NODE_ENV === 'development' && !domain),
     sameSite: 'lax' as const,
   };
+}
+
+/**
+ * Removes a cookie of home as @moilolon/auth removes its own. With AUTH_COOKIE_DOMAIN there are two
+ * removals: first the cookie of the host alone, from before the domain was set (to the browser it
+ * is another cookie), then the one of the domain. `Expires` as well as `Max-Age=0`: Next.js drops
+ * the second when a route also writes through `cookies()`.
+ */
+function removeCookie(
+  response: NextResponse,
+  name: string,
+  options: { path: string; httpOnly?: boolean },
+) {
+  const scope = cookieScope();
+  const removal = { ...scope, ...options, maxAge: 0, expires: new Date(0) };
+  // `response.cookies` keeps one cookie per key, so this one has its own key and its real name in
+  // the options. Not when the name is already there: the removal would come after it.
+  if (scope.domain && !response.cookies.has(name)) {
+    response.cookies.set(`${name}!host-only`, '', { ...removal, name, domain: undefined });
+  }
+  response.cookies.set(name, '', removal);
 }
 
 export function setMarker(response: NextResponse) {
@@ -39,18 +60,21 @@ export function setMarker(response: NextResponse) {
 }
 
 export function clearMarker(response: NextResponse) {
-  response.cookies.set(SESSION_MARKER, '', { ...cookieScope(), path: '/', maxAge: 0 });
+  removeCookie(response, SESSION_MARKER, { path: '/' });
 }
 
 /** Keeps `next` for the callback, or forgets the previous one when there is none. */
 export function keepNext(response: NextResponse, next: string | null) {
-  const value = next && next.length <= NEXT_MAX_LENGTH ? next : '';
-  response.cookies.set(NEXT_COOKIE, value, {
-    ...cookieScope(),
-    httpOnly: true,
-    path: '/auth',
-    maxAge: value ? NEXT_MAX_AGE : 0,
-  });
+  const options = { httpOnly: true, path: '/auth' };
+  if (next && next.length <= NEXT_MAX_LENGTH) {
+    response.cookies.set(NEXT_COOKIE, next, {
+      ...cookieScope(),
+      ...options,
+      maxAge: NEXT_MAX_AGE,
+    });
+  } else {
+    removeCookie(response, NEXT_COOKIE, options);
+  }
 }
 
 /** `sb-<project ref>-auth-token`, whole or in chunks. */
