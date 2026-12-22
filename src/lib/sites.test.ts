@@ -74,7 +74,7 @@ describe('a nav.js that cannot be used', () => {
   });
 
   it('leaves the front page when no entry can be parsed', () => {
-    for (const nav of ['', "{ id: 'dashboard', title: 'Dashboards', url: 'not a url' }"]) {
+    for (const nav of ['', '{ id: \'dashboard\', title: \'Dashboards\', url: \'not a url\' }']) {
       inFolder(nav, () => assert.equal(back(next), null, nav));
     }
   });
