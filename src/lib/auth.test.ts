@@ -85,14 +85,23 @@ const verifiers = [
   'sb-fake-auth-token-flows-code-verifier',
 ];
 
+const linesOf = (response: Response, name: string) =>
+  setCookies(response).filter((line) => line.startsWith(`${name}=`));
+
+/**
+ * The exact lines with which @moilolon/auth removes a cookie. With AUTH_COOKIE_DOMAIN there are
+ * two, in this order: the one of the host alone, from before the domain was set, and the one of
+ * the domain. To the browser they are different cookies.
+ */
+function removalLines(name: string, scoped: boolean) {
+  const line = (domain: string) =>
+    `${name}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; ${domain}Secure; HttpOnly; SameSite=lax`;
+  return scoped ? [line(''), line('Domain=.moilolon.com; ')] : [line('')];
+}
+
 function verifiersGone(response: Response, scoped: boolean) {
   for (const name of verifiers) {
-    const line = setCookies(response).filter((each) => each.startsWith(`${name}=`));
-    assert.equal(line.length, 1, name);
-    assert.ok(removed(response, name), name);
-    assert.match(line[0], /Path=\/;/);
-    if (scoped) assert.match(line[0], /Domain=\.moilolon\.com/);
-    else assert.doesNotMatch(line[0], /Domain=/);
+    assert.deepEqual(linesOf(response, name), removalLines(name, scoped));
   }
 }
 
@@ -174,7 +183,7 @@ describe('/logout', () => {
     assert.equal('HEAD' in logout, false);
   });
 
-  it('clears the session and the marker on a POST, and goes back', async () => {
+  eachCookieDomain('clears the session and the marker on a POST, and goes back', async (scoped) => {
     const response = await logout.POST(request('/logout', {
       method: 'POST',
       cookies: signedIn(),
@@ -183,9 +192,11 @@ describe('/logout', () => {
     }));
     assert.equal(response.status, 303);
     assert.equal(response.headers.get('location'), 'https://dashboard.moilolon.com/groceries');
-    assert.ok(removed(response, 'sb-fake-auth-token'));
-    assert.ok(removed(response, 'moilolon-session'));
-    assert.ok(setCookies(response).every((line) => line.includes('Domain=.moilolon.com')));
+    assert.deepEqual(setCookies(response), [
+      ...removalLines('sb-fake-auth-token', scoped),
+      // The marker is home's own cookie: one removal, with the domain it was set with
+      `moilolon-session=; Path=/; Max-Age=0; ${scoped ? 'Domain=.moilolon.com; ' : ''}Secure; SameSite=lax`,
+    ]);
     assert.ok(asked.some((url) => url.includes('/auth/v1/logout')));
   });
 
