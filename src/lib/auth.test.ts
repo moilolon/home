@@ -78,6 +78,38 @@ const owner = {
   claims: { user_metadata: { full_name: '<b>Owner</b>', avatar_url: 'javascript:alert(1)' } },
 };
 
+// The PKCE verifiers a sign-in can leave behind; @moilolon/auth removes them.
+const verifiers = [
+  'sb-fake-auth-token-code-verifier',
+  'sb-fake-auth-token-flow-0123456789abcdef-code-verifier',
+  'sb-fake-auth-token-flows-code-verifier',
+];
+
+function verifiersGone(response: Response, scoped: boolean) {
+  for (const name of verifiers) {
+    const line = setCookies(response).filter((each) => each.startsWith(`${name}=`));
+    assert.equal(line.length, 1, name);
+    assert.ok(removed(response, name), name);
+    assert.match(line[0], /Path=\/;/);
+    if (scoped) assert.match(line[0], /Domain=\.moilolon\.com/);
+    else assert.doesNotMatch(line[0], /Domain=/);
+  }
+}
+
+/** Runs a test with AUTH_COOKIE_DOMAIN, as in Production, and without it, as on a preview. */
+function eachCookieDomain(name: string, run: (scoped: boolean) => Promise<void>) {
+  for (const scoped of [true, false]) {
+    it(`${name} (${scoped ? 'with' : 'without'} AUTH_COOKIE_DOMAIN)`, async () => {
+      if (!scoped) delete process.env.AUTH_COOKIE_DOMAIN;
+      try {
+        await run(scoped);
+      } finally {
+        process.env.AUTH_COOKIE_DOMAIN = '.moilolon.com';
+      }
+    });
+  }
+}
+
 describe('/api/session', () => {
   const ask = (origin?: string, found: typeof owner | null = owner) =>
     sessionResponse(request('/api/session', { headers: origin ? { origin } : {} }), found);
@@ -155,6 +187,23 @@ describe('/logout', () => {
     assert.ok(removed(response, 'moilolon-session'));
     assert.ok(setCookies(response).every((line) => line.includes('Domain=.moilolon.com')));
     assert.ok(asked.some((url) => url.includes('/auth/v1/logout')));
+  });
+
+  eachCookieDomain('removes the verifiers of a sign-in left halfway', async (scoped) => {
+    // With a session and without one, and whether Supabase answers or not
+    for (const cookies of [signedIn(), {}]) {
+      for (const status of [204, 500]) {
+        answer = () => new Response(null, { status });
+        const response = await logout.POST(request('/logout', {
+          method: 'POST',
+          cookies: {
+            ...cookies,
+            ...Object.fromEntries(verifiers.map((name) => [name, stored('verifier')])),
+          },
+        }));
+        verifiersGone(response, scoped);
+      }
+    }
   });
 
   it('refuses a POST from another web', async () => {
@@ -278,36 +327,21 @@ describe('/auth/callback', () => {
     }
   });
 
-  it('removes the verifiers however the sign-in ends, never the session', async () => {
-    const verifiers = [
-      'sb-fake-auth-token-code-verifier',
-      'sb-fake-auth-token-flow-0123456789abcdef-code-verifier',
-      'sb-fake-auth-token-flows-code-verifier',
-    ];
+  eachCookieDomain('removes the verifiers however the sign-in ends, never the session', async (scoped) => {
     const end = (query: string) => callback(request(`/auth/callback?${query}`, {
       cookies: {
         ...Object.fromEntries(verifiers.map((name) => [name, stored('verifier')])),
         'sb-fake-auth-token': stored(session()),
       },
     }));
-    const gone = (response: Response) => {
-      for (const name of verifiers) {
-        const line = setCookies(response).filter((each) => each.startsWith(`${name}=`));
-        assert.equal(line.length, 1, name);
-        assert.ok(removed(response, name), name);
-        assert.match(line[0], /Path=\/;/);
-        assert.match(line[0], /Domain=\.moilolon\.com/);
-      }
-    };
-
     const success = await end('code=abc');
-    gone(success);
+    verifiersGone(success, scoped);
     assert.ok(!removed(success, 'sb-fake-auth-token'));
 
     answer = () => Response.json({ code: 400, msg: 'bad code' }, { status: 400 });
     for (const query of ['code=abc', 'error=access_denied', '']) {
       const response = await end(query);
-      gone(response);
+      verifiersGone(response, scoped);
       assert.ok(!removed(response, 'sb-fake-auth-token'), query);
     }
   });

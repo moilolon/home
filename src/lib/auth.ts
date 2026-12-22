@@ -53,21 +53,6 @@ export function keepNext(response: NextResponse, next: string | null) {
   });
 }
 
-// The PKCE verifiers of @supabase/ssr: the current one, one per recent flow and their index.
-const VERIFIER = /^sb-.+-auth-token-(?:flows?-(?:[A-Za-z0-9_-]+-)?)?code-verifier(?:\.\d+)?$/;
-
-/**
- * Removes the verifiers once the sign-in is over, however it ended: @moilolon/auth leaves them
- * behind. The session cookies are not touched.
- */
-export function clearVerifiers(request: NextRequest, response: NextResponse) {
-  for (const { name } of request.cookies.getAll()) {
-    if (VERIFIER.test(name)) {
-      response.cookies.set(name, '', { ...cookieScope(), httpOnly: true, path: '/', maxAge: 0 });
-    }
-  }
-}
-
 /** `sb-<project ref>-auth-token`, whole or in chunks. */
 export function hasSessionCookie(request: NextRequest) {
   return request.cookies.getAll().some(({ name, value }) =>
