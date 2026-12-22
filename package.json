@@ -1,6 +1,6 @@
 {
   "name": "home",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "scripts": {
     "dev": "next dev --turbopack",
@@ -10,7 +10,7 @@
     "test": "node --test \"src/**/*.test.ts\" \"supabase/**/*.test.ts\""
   },
   "dependencies": {
-    "@moilolon/auth": "0.1.2",
+    "@moilolon/auth": "0.1.4",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.120.1",
     "@vercel/analytics": "2.0.1",

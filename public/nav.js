@@ -77,7 +77,7 @@
       background: var(--moilolon-account-background, transparent); backdrop-filter: blur(10px);
     }
     .control:hover, .control[aria-expanded="true"] { border-color: var(--moilolon-account-border-hover, color-mix(in srgb, currentColor 36%, transparent)); }
-    .control:focus-visible, button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+    .control:focus-visible, .menu button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
     .control svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
     .control img { display: block; width: 100%; height: 100%; object-fit: cover; }
     .menu {

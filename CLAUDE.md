@@ -101,8 +101,8 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   `nav.js` looks at before asking `/api/session`, set at sign-in, removed at sign-out and when
   the session is gone) and `moilolon-next` (`httpOnly`, ten minutes: the `next` while the visitor
   is at GitHub, so that the return URL carries no query).
-- The callback removes the PKCE verifier cookies however the sign-in ends: the package leaves
-  them behind.
+- The callback removes the PKCE verifier cookies however the sign-in ends, with the package's
+  `clearVerifiers`; `signOut` removes them by itself.
 - `next` always passes through the package's `safeNext`, and a POST from another web is refused
   (`src/lib/auth.ts`).
 - The variables are in `.env.example`; `AUTH_COOKIE_DOMAIN` is set only in Production.
