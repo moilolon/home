@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { safeNext } from '@moilolon/auth';
 import { siteOf, sites } from './sites.ts';
@@ -37,6 +40,42 @@ describe('the back link of /login', () => {
       'javascript:alert(1)',
     ]) {
       assert.equal(back(next), null, next);
+    }
+  });
+});
+
+// Runs in a folder of its own, as a deployment that did not get public/nav.js would
+function inFolder(nav: string | null, run: () => void) {
+  const before = process.cwd();
+  const folder = mkdtempSync(join(tmpdir(), 'sites-'));
+  if (nav !== null) {
+    mkdirSync(join(folder, 'public'));
+    writeFileSync(join(folder, 'public', 'nav.js'), nav);
+  }
+  process.chdir(folder);
+  try {
+    run();
+  } finally {
+    process.chdir(before);
+    rmSync(folder, { recursive: true });
+  }
+}
+
+describe('a nav.js that cannot be used', () => {
+  const next = 'https://dashboard.moilolon.com/messages';
+
+  it('leaves the front page when it cannot be read', (t) => {
+    const logged = t.mock.method(console, 'error', () => {});
+    inFolder(null, () => {
+      assert.deepEqual(sites(), []);
+      assert.equal(back(next), null);
+    });
+    assert.ok(logged.mock.callCount() > 0);
+  });
+
+  it('leaves the front page when no entry can be parsed', () => {
+    for (const nav of ['', "{ id: 'dashboard', title: 'Dashboards', url: 'not a url' }"]) {
+      inFolder(nav, () => assert.equal(back(next), null, nav));
     }
   });
 });
