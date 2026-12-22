@@ -205,10 +205,13 @@ describe('/api/session', () => {
     assert.deepEqual(setCookies(kept), []);
   });
 
-  eachCookieDomain('writes the marker again for a good session, and removes none', async (scoped) => {
-    const good = sessionResponse(request('/api/session', { cookies: signedIn() }), owner);
-    assert.deepEqual(undated(setCookies(good)), [markerLine(scoped)]);
-  });
+  eachCookieDomain(
+    'writes the marker again for a good session, and removes none',
+    async (scoped) => {
+      const good = sessionResponse(request('/api/session', { cookies: signedIn() }), owner);
+      assert.deepEqual(undated(setCookies(good)), [markerLine(scoped)]);
+    },
+  );
 });
 
 describe('the marker', () => {
