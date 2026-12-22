@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { safeNext } from '@moilolon/auth';
+import { GitHubMark } from '@/components/github-mark';
 import { Shell } from '@/components/shell';
 import { Text } from '@/components/text';
 
@@ -16,9 +17,8 @@ export default async function Login({ searchParams }: { searchParams: Query }) {
   const back = typeof next === 'string' ? safeNext(next) : null;
 
   return (
-    <Shell>
+    <Shell back>
       <h1><Text id="login.title" /></h1>
-      <p><Text id="login.text" /></p>
       {/* Only these two messages exist: nothing of the URL is shown. */}
       {error !== undefined && (
         <p className="problem" role="alert">
@@ -27,7 +27,10 @@ export default async function Login({ searchParams }: { searchParams: Query }) {
       )}
       <form method="post" action="/auth/signin">
         {back && <input type="hidden" name="next" value={back} />}
-        <button className="action" type="submit"><Text id="login.button" /></button>
+        <button className="action" type="submit">
+          <GitHubMark />
+          <Text id="login.button" />
+        </button>
       </form>
     </Shell>
   );

@@ -14,7 +14,7 @@ export default function NoAccess() {
     <Shell>
       <h1><Text id="noAccess.title" /></h1>
       <p><Text id="noAccess.text" /></p>
-      <Link className="action" href="/"><Text id="noAccess.home" /></Link>
+      <Link className="action" href="/"><Text id="home.back" /></Link>
     </Shell>
   );
 }

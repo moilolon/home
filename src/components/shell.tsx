@@ -1,9 +1,11 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Controls } from '@/components/controls';
+import { Text } from '@/components/text';
 
-// The backdrop and the top bar of the page, around the one box of /login and /no-access.
-export function Shell({ children }: { children: ReactNode }) {
+// The backdrop, the top bar and the one box of /login and /no-access, signed with the name of the
+// site. `back` adds the discreet way home under the box, for a box that has none of its own.
+export function Shell({ children, back = false }: { children: ReactNode; back?: boolean }) {
   return (
     <>
       <div className="backdrop" aria-hidden="true">
@@ -16,7 +18,18 @@ export function Shell({ children }: { children: ReactNode }) {
       </header>
 
       <main>
-        <section className="notice">{children}</section>
+        <section className="notice">
+          <p className="wordmark">
+            <span className="at" aria-hidden="true">~/</span><em>moilolon</em>
+            <span className="caret" aria-hidden="true" />
+          </p>
+          {children}
+        </section>
+        {back && (
+          <Link className="back" href="/">
+            <span aria-hidden="true">← </span><Text id="home.back" />
+          </Link>
+        )}
       </main>
     </>
   );

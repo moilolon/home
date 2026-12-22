@@ -91,14 +91,14 @@
     }
     :host([fallback]) .menu { right: auto; left: 0; }
     .menu[hidden] { display: none; }
-    .name { max-width: 220px; padding: 8px 10px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .name { padding: 8px 10px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     form { display: grid; margin: 0; }
     .menu button { all: unset; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
     .menu button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
     /* The narrowest phones: a site's bar has no room to spare beside its switcher. */
     @media (max-width: 359px) {
       :host([fallback]), :host([fallback]) .control { width: 32px; height: 32px; }
-      :host([fallback]) { margin-left: 4px; }
+      :host([fallback]) { margin: -8px 4px; }
     }
   `;
 
@@ -185,6 +185,7 @@
           this.control.focus();
         });
         this.outside = (event) => { if (!event.composedPath().includes(this)) this.open(false); };
+        this.refit = () => this.fit();
       }
       document.addEventListener('click', this.outside);
       accounts.add(this);
@@ -197,6 +198,8 @@
 
     disconnectedCallback() {
       document.removeEventListener('click', this.outside);
+      // Closed, so that it does not come back open and without its resize listener.
+      this.open(false);
       accounts.delete(this);
       if (!this.hasAttribute('fallback')) place();
     }
@@ -205,7 +208,13 @@
       if (!this.menu) return;
       this.menu.hidden = !show;
       this.control.setAttribute('aria-expanded', String(show));
-      if (show) this.fit();
+      if (!show) {
+        window.removeEventListener('resize', this.refit);
+        return;
+      }
+      this.fit();
+      // The window may narrow with the menu open; the same listener is only added once.
+      window.addEventListener('resize', this.refit);
     }
 
     // The menu hangs from the button: moved sideways when that would leave the window.
