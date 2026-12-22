@@ -42,7 +42,9 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
   preview (`social-preview.png`, uploaded by hand in Settings); take the captures again first, then
   redraw it when what it shows changes.
 - **Adding a site:** its card in `src/app/page.tsx`, its texts in `src/lib/strings.ts` and its entry
-  in the `SITES` list of `public/nav.js`.
+  in the `SITES` list of `public/nav.js`, written like the others (one line, `id`, `title` and
+  `url` in single quotes): `src/lib/sites.ts` reads it as text, and `src/lib/sites.test.ts` fails
+  when it misses an entry. The test keeps no list of its own.
 - `.github/workflows/checks.yml` (job `checks`, the status the `main` ruleset requires) runs on
   every pull request: lint, tests and build, `node --check public/nav.js` (the only check of that
   file: it is outside lint and the build does not read it), and lychee `--offline` on the local

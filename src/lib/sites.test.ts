@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -8,12 +8,22 @@ import { siteOf, sites } from './sites.ts';
 
 delete process.env.AUTH_ALLOWED_HOSTS;
 
+// SITES as JavaScript reads it, however its entries are written: what sites() must find in full
+function declared(): unknown[] {
+  const source = readFileSync(new URL('../../public/nav.js', import.meta.url), 'utf8');
+  const array = /const SITES = (\[[\s\S]*?\n\s*\]);/.exec(source);
+  assert.ok(array, 'public/nav.js no longer declares `const SITES = [...];`');
+  return new Function(`return ${array[1]};`)();
+}
+
 // What /login does with the `next` of its address
 const back = (next?: string) => siteOf(safeNext(next));
 
 describe('the back link of /login', () => {
-  it('reads the sites of nav.js', () => {
-    assert.deepEqual(sites().map((site) => site.id), ['home', 'portfolio', 'dashboard']);
+  it('reads every site of nav.js', () => {
+    assert.ok(declared().length > 1);
+    // An entry written in a way sites() misses would silently get the front-page link
+    assert.deepEqual(sites(), declared());
   });
 
   it('is the front page with no next, or a next in home', () => {
