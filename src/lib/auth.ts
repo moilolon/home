@@ -24,10 +24,34 @@ const NEXT_MAX_LENGTH = 2000;
 function cookieScope() {
   const domain = process.env.AUTH_COOKIE_DOMAIN?.trim() || undefined;
   return {
-    ...(domain ? { domain } : {}),
+    domain,
     secure: !(process.env.NODE_ENV === 'development' && !domain),
     sameSite: 'lax' as const,
   };
+}
+
+interface RemovalOptions { path: string; httpOnly?: boolean }
+
+// `Expires` as well as `Max-Age=0`: Next.js drops the second when a route also writes through
+// `cookies()`.
+const removal = (options: RemovalOptions) =>
+  ({ ...cookieScope(), ...options, maxAge: 0, expires: new Date(0) });
+
+/**
+ * With AUTH_COOKIE_DOMAIN, removes the cookie of the host alone, from before the domain was set: to
+ * the browser it is another cookie. Without a domain it is the only one there is, and it stays.
+ */
+function removeHostOnly(response: NextResponse, name: string, options: RemovalOptions) {
+  // `response.cookies` keeps one cookie per key, so this one has its own key and its real name in
+  // the options. Not when the name is already there: the removal would come after it.
+  if (!cookieScope().domain || response.cookies.has(name)) return;
+  response.cookies.set(`${name}!host-only`, '', { ...removal(options), name, domain: undefined });
+}
+
+/** Removes a cookie of home as @moilolon/auth its own: of the host alone, then of the domain. */
+function removeCookie(response: NextResponse, name: string, options: RemovalOptions) {
+  removeHostOnly(response, name, options);
+  response.cookies.set(name, '', removal(options));
 }
 
 export function setMarker(response: NextResponse) {
@@ -38,19 +62,28 @@ export function setMarker(response: NextResponse) {
   });
 }
 
+/** The marker of a new sign-in, which leaves no older one of the host alone beside it. */
+export function startMarker(response: NextResponse) {
+  removeHostOnly(response, SESSION_MARKER, { path: '/' });
+  setMarker(response);
+}
+
 export function clearMarker(response: NextResponse) {
-  response.cookies.set(SESSION_MARKER, '', { ...cookieScope(), path: '/', maxAge: 0 });
+  removeCookie(response, SESSION_MARKER, { path: '/' });
 }
 
 /** Keeps `next` for the callback, or forgets the previous one when there is none. */
 export function keepNext(response: NextResponse, next: string | null) {
-  const value = next && next.length <= NEXT_MAX_LENGTH ? next : '';
-  response.cookies.set(NEXT_COOKIE, value, {
-    ...cookieScope(),
-    httpOnly: true,
-    path: '/auth',
-    maxAge: value ? NEXT_MAX_AGE : 0,
-  });
+  const options = { httpOnly: true, path: '/auth' };
+  if (next && next.length <= NEXT_MAX_LENGTH) {
+    response.cookies.set(NEXT_COOKIE, next, {
+      ...cookieScope(),
+      ...options,
+      maxAge: NEXT_MAX_AGE,
+    });
+  } else {
+    removeCookie(response, NEXT_COOKIE, options);
+  }
 }
 
 /** `sb-<project ref>-auth-token`, whole or in chunks. */

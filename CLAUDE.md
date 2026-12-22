@@ -100,7 +100,9 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
 - Cookies of the login besides the session: `moilolon-session` (readable, no secret: what
   `nav.js` looks at before asking `/api/session`, set at sign-in, removed at sign-out and when
   the session is gone) and `moilolon-next` (`httpOnly`, ten minutes: the `next` while the visitor
-  is at GitHub, so that the return URL carries no query).
+  is at GitHub, so that the return URL carries no query). Both are removed as the package removes
+  its own: with `AUTH_COOKIE_DOMAIN`, first the one of the host alone and then the one of the
+  domain. A sign-in also removes a marker of the host alone before it writes its own.
 - The callback removes the PKCE verifier cookies however the sign-in ends, with the package's
   `clearVerifiers`; `signOut` removes them by itself.
 - `next` always passes through the package's `safeNext`, and a POST from another web is refused
