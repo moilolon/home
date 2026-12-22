@@ -72,8 +72,8 @@ puts it after the theme button, in `src/components/controls.tsx`): without a ses
 icon that links to the login, with one the GitHub avatar (only ever the `src` of an image, from
 `https`) and a menu with the name, written as text, and "Sign out" (a `POST` to home's
 `/logout`). A page without the element gets the same button beside its switcher, never both, on the same
-line (smaller under 360px); its menu is moved to stay inside the window, when it
-opens and when the window is resized.
+line (smaller under 360px); its menu is moved to stay inside the window, sideways and
+above the button when it does not fit below, when it opens and when the window is resized.
 `/api/session` is asked once per page and only when the `moilolon-session` cookie is there. Its
 URLs are joined from `HOME`, so that the link check does not visit them. `src/lib/nav.test.ts`
 checks it. Text

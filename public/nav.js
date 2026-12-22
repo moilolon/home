@@ -221,15 +221,32 @@
     // With margins and not a transform, which would leave the page as wide as before.
     fit() {
       const gap = 8;
-      this.menu.style.marginLeft = '';
-      this.menu.style.marginRight = '';
+      const { style } = this.menu;
+      ['marginLeft', 'marginRight', 'marginTop', 'marginBottom', 'top', 'bottom'].forEach((name) => { style[name] = ''; });
       const { left, right } = this.menu.getBoundingClientRect();
       const width = document.documentElement.clientWidth;
       const shift = Math.max(gap - left, Math.min(0, width - gap - right));
-      if (!shift) return;
-      // One of the two counts: the side the menu hangs from.
-      this.menu.style.marginLeft = `${shift}px`;
-      this.menu.style.marginRight = `${-shift}px`;
+      if (shift) {
+        // One of the two counts: the side the menu hangs from.
+        style.marginLeft = `${shift}px`;
+        style.marginRight = `${-shift}px`;
+      }
+      this.fitVertically(gap);
+    }
+
+    // Below the button when it fits there, above when only that fits, and otherwise on the side
+    // with more room.
+    fitVertically(gap) {
+      const { height } = this.menu.getBoundingClientRect();
+      const button = this.getBoundingClientRect();
+      // What the menu can take on each side, past its distance to the button and to the edge.
+      const below = document.documentElement.clientHeight - button.bottom - 2 * gap;
+      const above = button.top - 2 * gap;
+      if (height <= below || (height > above && below >= above)) return;
+      this.menu.style.top = 'auto';
+      this.menu.style.bottom = `calc(100% + ${gap}px)`;
+      // Never off the top of the window: over the button when there is no room above it.
+      if (height > above) this.menu.style.marginBottom = `${above - height}px`;
     }
 
     // The accessible name and the tooltip of the button.
