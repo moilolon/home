@@ -3,6 +3,7 @@ import { safeNext } from '@moilolon/auth';
 import { GitHubMark } from '@/components/github-mark';
 import { Shell } from '@/components/shell';
 import { Text } from '@/components/text';
+import { siteOf } from '@/lib/sites';
 
 export const metadata: Metadata = {
   title: 'Sign in · moilolon',
@@ -17,8 +18,9 @@ export default async function Login({ searchParams }: { searchParams: Query }) {
   const back = typeof next === 'string' ? safeNext(next) : null;
 
   return (
-    <Shell back>
-      <h1><Text id="login.title" /></h1>
+    <Shell back backTo={siteOf(back)}>
+      {/* For screen readers only: on screen the wordmark and the button say it. */}
+      <h1 className="sr-only"><Text id="login.title" /></h1>
       {/* Only these two messages exist: nothing of the URL is shown. */}
       {error !== undefined && (
         <p className="problem" role="alert">

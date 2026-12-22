@@ -91,11 +91,11 @@ class Element {
 }
 
 // Runs public/nav.js against a fake page of dashboard.
-async function load({ cookie = '', user = null, lang = 'en', own = false }: {
+async function load({ cookie = '', user = null, lang = 'en', bare = false }: {
   cookie?: string;
   user?: { name: string; avatar: string | null } | null;
   lang?: string;
-  own?: boolean;
+  bare?: boolean;
 } = {}) {
   const requests: [string, unknown][] = [];
   const types: Record<string, new () => Element> = {};
@@ -120,7 +120,8 @@ async function load({ cookie = '', user = null, lang = 'en', own = false }: {
     get: (tag: string) => types[tag],
     define(tag: string, type: new () => Element) {
       types[tag] = type;
-      if (tag === 'moilolon-nav' || (own && tag === 'moilolon-account')) add(tag);
+      // A page with a switcher and, unless `bare`, its own account button
+      if (tag === 'moilolon-nav' || (!bare && tag === 'moilolon-account')) add(tag);
     },
   };
   const add = (tag: string) => {
@@ -188,30 +189,15 @@ describe('nav.js account button', () => {
     }
   });
 
-  it('is beside the switcher only while the page has no <moilolon-account>', async () => {
-    const page = await load();
-    assert.equal(page.find('moilolon-account').length, 1);
-    assert.ok(page.find('moilolon-account')[0].hasAttribute('fallback'));
-
-    const own = page.add('moilolon-account');
-    assert.deepEqual(page.find('moilolon-account'), [own]);
-    assert.equal(page.controls().length, 1);
-
-    own.remove();
-    assert.ok(page.find('moilolon-account')[0].hasAttribute('fallback'));
-    assert.equal(page.controls().length, 1);
-  });
-
-  it('draws one button when the element was already in the page', async () => {
-    const page = await load({ own: true, cookie: signedIn, user: owner });
-    assert.equal(page.find('moilolon-account').length, 1);
-    assert.ok(!page.find('moilolon-account')[0].hasAttribute('fallback'));
-    assert.equal(page.controls().length, 1);
+  it('does not come with the switcher, which asks nothing', async () => {
+    const page = await load({ bare: true, cookie: signedIn, user: owner });
+    assert.deepEqual(page.find('moilolon-account'), []);
+    assert.deepEqual(page.controls(), []);
+    assert.deepEqual(page.requests, []);
   });
 
   it('asks home once, with credentials, for however many buttons', async () => {
     const page = await load({ cookie: signedIn, user: owner });
-    page.add('moilolon-account');
     page.add('moilolon-account');
     await page.settle();
     assert.deepEqual(page.requests, [['https://moilolon.com/api/session', { credentials: 'include' }]]);
@@ -326,7 +312,7 @@ describe('nav.js account button', () => {
   });
 
   it('closes the menu when the element is detached, and comes back closed', async () => {
-    const page = await load({ own: true, cookie: signedIn, user: owner });
+    const page = await load({ cookie: signedIn, user: owner });
     const [button] = page.controls();
     const [account] = page.find('moilolon-account');
     const menu = page.find('div').find((element) => element.className === 'menu')!;
