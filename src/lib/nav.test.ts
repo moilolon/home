@@ -100,6 +100,7 @@ async function load({ cookie = '', user = null, lang = 'en', own = false }: {
   const requests: [string, unknown][] = [];
   const types: Record<string, new () => Element> = {};
   const body = new Element();
+  const window = new Element();
   let changed = () => {};
 
   const page = Object.assign(new Element(), {
@@ -143,8 +144,9 @@ async function load({ cookie = '', user = null, lang = 'en', own = false }: {
     'location',
     'fetch',
     'MutationObserver',
+    'window',
     source,
-  )(Element, registry, page, location, fetch, Observer);
+  )(Element, registry, page, location, fetch, Observer, window);
 
   const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
   await settle();
@@ -152,6 +154,7 @@ async function load({ cookie = '', user = null, lang = 'en', own = false }: {
   return {
     requests,
     page,
+    window,
     add,
     settle,
     controls,
@@ -251,8 +254,51 @@ describe('nav.js account button', () => {
       menu.box = { left, right };
       button.emit('click');
       assert.equal(menu.style.marginLeft, shift, `${left} to ${right}`);
+      // A menu hanging from the right side moves by the other margin, the same amount back.
+      const back = shift && `${-parseInt(shift, 10)}px`;
+      assert.equal(menu.style.marginRight, back, `${left} to ${right}`);
       button.emit('click');
     }
+  });
+
+  it('fits the menu again when the window is resized, only while it is open', async () => {
+    const page = await load({ cookie: signedIn, user: owner });
+    const [button] = page.controls();
+    const [account] = page.find('moilolon-account');
+    const menu = page.find('div').find((element) => element.className === 'menu')!;
+    const listening = () => (page.window.listeners.resize ?? []).length;
+    const resize = (right: number) => {
+      menu.box = { left: right - 200, right };
+      page.window.emit('resize');
+    };
+
+    menu.box = { left: 60, right: 260 };
+    button.emit('click');
+    assert.equal(menu.style.marginLeft, '');
+    resize(347);
+    assert.equal(menu.style.marginLeft, '-35px');
+    resize(260);
+    assert.equal(menu.style.marginLeft, '');
+
+    for (const close of [
+      () => button.emit('click'),
+      () => account.emit('keydown', { key: 'Escape' }),
+      () => page.page.emit('click', { composedPath: () => [] }),
+      () => account.remove(),
+    ]) {
+      if (menu.hidden) button.emit('click');
+      assert.equal(listening(), 1);
+      close();
+      assert.equal(listening(), 0);
+    }
+  });
+
+  // What only a real browser lays out: the stylesheet text is all this fake page can hold.
+  it('keeps the name of the switcher on one line', async () => {
+    const page = await load();
+    const [root] = page.find('moilolon-nav').map((element) => element.shadowRoot!);
+    const styles = (root as unknown as { innerHTML: string }).innerHTML;
+    assert.match(styles, /:host \{[^}]*white-space: nowrap;[^}]*\}/);
   });
 
   it('opens and closes the menu: click, Escape back to the button, click outside', async () => {
