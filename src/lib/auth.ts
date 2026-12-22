@@ -30,25 +30,28 @@ function cookieScope() {
   };
 }
 
+interface RemovalOptions { path: string; httpOnly?: boolean }
+
+// `Expires` as well as `Max-Age=0`: Next.js drops the second when a route also writes through
+// `cookies()`.
+const removal = (options: RemovalOptions) =>
+  ({ ...cookieScope(), ...options, maxAge: 0, expires: new Date(0) });
+
 /**
- * Removes a cookie of home as @moilolon/auth removes its own. With AUTH_COOKIE_DOMAIN there are two
- * removals: first the cookie of the host alone, from before the domain was set (to the browser it
- * is another cookie), then the one of the domain. `Expires` as well as `Max-Age=0`: Next.js drops
- * the second when a route also writes through `cookies()`.
+ * With AUTH_COOKIE_DOMAIN, removes the cookie of the host alone, from before the domain was set: to
+ * the browser it is another cookie. Without a domain it is the only one there is, and it stays.
  */
-function removeCookie(
-  response: NextResponse,
-  name: string,
-  options: { path: string; httpOnly?: boolean },
-) {
-  const scope = cookieScope();
-  const removal = { ...scope, ...options, maxAge: 0, expires: new Date(0) };
+function removeHostOnly(response: NextResponse, name: string, options: RemovalOptions) {
   // `response.cookies` keeps one cookie per key, so this one has its own key and its real name in
   // the options. Not when the name is already there: the removal would come after it.
-  if (scope.domain && !response.cookies.has(name)) {
-    response.cookies.set(`${name}!host-only`, '', { ...removal, name, domain: undefined });
-  }
-  response.cookies.set(name, '', removal);
+  if (!cookieScope().domain || response.cookies.has(name)) return;
+  response.cookies.set(`${name}!host-only`, '', { ...removal(options), name, domain: undefined });
+}
+
+/** Removes a cookie of home as @moilolon/auth its own: of the host alone, then of the domain. */
+function removeCookie(response: NextResponse, name: string, options: RemovalOptions) {
+  removeHostOnly(response, name, options);
+  response.cookies.set(name, '', removal(options));
 }
 
 export function setMarker(response: NextResponse) {
@@ -57,6 +60,12 @@ export function setMarker(response: NextResponse) {
     path: '/',
     maxAge: MARKER_MAX_AGE,
   });
+}
+
+/** The marker of a new sign-in, which leaves no older one of the host alone beside it. */
+export function startMarker(response: NextResponse) {
+  removeHostOnly(response, SESSION_MARKER, { path: '/' });
+  setMarker(response);
 }
 
 export function clearMarker(response: NextResponse) {

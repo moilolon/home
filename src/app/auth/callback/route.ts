@@ -1,6 +1,6 @@
 import type { NextRequest } from 'next/server.js';
 import { clearVerifiers, createRouteClient, safeNext } from '@moilolon/auth';
-import { keepNext, NEXT_COOKIE, seeOther, setMarker } from '../../../lib/auth.ts';
+import { keepNext, NEXT_COOKIE, seeOther, startMarker } from '../../../lib/auth.ts';
 
 // The message of the two auth hooks (supabase/migrations/003)
 const NOT_ON_THE_LIST = /not on the list/i;
@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
   } catch {
     return failed(request, '', false, next);
   }
-  setMarker(response);
+  startMarker(response);
   keepNext(response, null);
   clearVerifiers(request, response);
   return response;
