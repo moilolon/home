@@ -293,6 +293,27 @@ describe('nav.js account button', () => {
     }
   });
 
+  it('closes the menu when the element is detached, and comes back closed', async () => {
+    const page = await load({ own: true, cookie: signedIn, user: owner });
+    const [button] = page.controls();
+    const [account] = page.find('moilolon-account');
+    const menu = page.find('div').find((element) => element.className === 'menu')!;
+    const parent = account.parent!;
+    const state = () => [
+      menu.hidden,
+      button.getAttribute('aria-expanded'),
+      (page.window.listeners.resize ?? []).length,
+    ];
+
+    button.emit('click');
+    account.remove();
+    assert.deepEqual(state(), [true, 'false', 0]);
+    parent.append(account);
+    assert.deepEqual(state(), [true, 'false', 0]);
+    button.emit('click');
+    assert.deepEqual(state(), [false, 'true', 1]);
+  });
+
   // What only a real browser lays out: the stylesheet text is all this fake page can hold.
   it('keeps the name of the switcher on one line', async () => {
     const page = await load();

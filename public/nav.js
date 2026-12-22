@@ -198,7 +198,8 @@
 
     disconnectedCallback() {
       document.removeEventListener('click', this.outside);
-      window.removeEventListener('resize', this.refit);
+      // Closed, so that it does not come back open and without its resize listener.
+      this.open(false);
       accounts.delete(this);
       if (!this.hasAttribute('fallback')) place();
     }
