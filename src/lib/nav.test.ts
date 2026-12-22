@@ -30,7 +30,7 @@ class Element {
   focused = false;
   clientWidth = 1024;
   style: Record<string, string> = {};
-  box = { left: 0, right: 0 };
+  box: Partial<Record<'left' | 'right' | 'top' | 'bottom' | 'height', number>> = {};
   shadowRoot: Element | null = null;
 
   append(...nodes: Element[]) {
@@ -67,7 +67,7 @@ class Element {
   }
 
   focus() { this.focused = true; }
-  getBoundingClientRect() { return this.box; }
+  getBoundingClientRect() { return { left: 0, right: 0, top: 0, bottom: 0, height: 0, ...this.box }; }
 
   emit(type: string, event: Record<string, unknown> = {}) {
     for (const listener of this.listeners[type] ?? []) {
@@ -105,7 +105,7 @@ async function load({ cookie = '', user = null, lang = 'en', own = false }: {
 
   const page = Object.assign(new Element(), {
     cookie,
-    documentElement: { lang, clientWidth: 320 },
+    documentElement: { lang, clientWidth: 320, clientHeight: 600 },
     createElement(tag: string) {
       const element = types[tag] ? new types[tag]() : new Element();
       element.tag = tag;
@@ -259,6 +259,38 @@ describe('nav.js account button', () => {
       assert.equal(menu.style.marginRight, back, `${left} to ${right}`);
       button.emit('click');
     }
+  });
+
+  it('opens the menu below the button, above when only that fits, and never off the top', async () => {
+    const page = await load({ cookie: signedIn, user: owner });
+    const [button] = page.controls();
+    const [account] = page.find('moilolon-account');
+    const menu = page.find('div').find((element) => element.className === 'menu')!;
+    const above = 'calc(100% + 8px)';
+    // The window of the fake page is 600 tall and the button 36: top of the button, height of
+    // the menu, then what `top`, `bottom` and `margin-bottom` are left as.
+    const cases: [string, number, number, string, string, string][] = [
+      ['below', 12, 82, '', '', ''],
+      ['just below', 466, 82, '', '', ''],
+      ['above', 467, 82, 'auto', above, ''],
+      ['neither, more room below', 100, 500, '', '', ''],
+      ['neither, more room above', 400, 500, 'auto', above, '-116px'],
+    ];
+    for (const [name, top, height, ...styles] of cases) {
+      account.box = { top, bottom: top + 36 };
+      menu.box = { left: 60, right: 260, height };
+      button.emit('click');
+      assert.deepEqual([menu.style.top, menu.style.bottom, menu.style.marginBottom], styles, name);
+      button.emit('click');
+    }
+
+    // A window that grows with the menu open brings it back below.
+    account.box = { top: 500, bottom: 536 };
+    button.emit('click');
+    assert.equal(menu.style.top, 'auto');
+    account.box = { top: 100, bottom: 136 };
+    page.window.emit('resize');
+    assert.deepEqual([menu.style.top, menu.style.bottom], ['', '']);
   });
 
   it('fits the menu again when the window is resized, only while it is open', async () => {
