@@ -15,16 +15,11 @@
 //
 //   <moilolon-account></moilolon-account>
 //
-// A page without it gets the same button beside the site switcher, so there is always one, unless
-// the page draws its own account entry and says so on the switcher:
-//
-//   <moilolon-nav current="dashboard" account="none"></moilolon-nav>
-//
-// Then no button is added and /api/session is not asked for one. The button takes the text colour
-// and the variables above; --moilolon-account-border, --moilolon-account-border-hover and
-// --moilolon-account-background dress the circle. The login lives in home; /api/session is only
-// asked when the moilolon-session cookie says there may be a session, so a visitor without one
-// causes no request.
+// A site puts it in its bar, or draws an account entry of its own: the switcher brings none. It
+// takes the text colour and the variables above; --moilolon-account-border,
+// --moilolon-account-border-hover and --moilolon-account-background dress the circle. The login
+// lives in home; /api/session is only asked when the moilolon-session cookie says there may be a
+// session, so a visitor without one causes no request.
 
 (() => {
   const SITES = [
@@ -75,7 +70,6 @@
   const ACCOUNT_STYLES = `
     :host { position: relative; display: inline-block; width: 36px; height: 36px; flex: none; vertical-align: middle; }
     :host([hidden]) { display: none; }
-    :host([fallback]) { margin: -8px 0 -8px 8px; }
     .control {
       all: unset; box-sizing: border-box; display: grid; place-items: center; width: 36px; height: 36px;
       border-radius: 50%; overflow: hidden; cursor: pointer;
@@ -94,22 +88,15 @@
       box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
       font: 500 14px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: 0; text-align: left;
     }
-    :host([fallback]) .menu { right: auto; left: 0; }
     .menu[hidden] { display: none; }
     .name { padding: 8px 10px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     form { display: grid; margin: 0; }
     .menu button { all: unset; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
     .menu button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
-    /* The narrowest phones: a site's bar has no room to spare beside its switcher. */
-    @media (max-width: 359px) {
-      :host([fallback]), :host([fallback]) .control { width: 32px; height: 32px; }
-      :host([fallback]) { margin: -8px 4px; }
-    }
   `;
 
   // One session for every account button of the page, asked once.
   const accounts = new Set();
-  const switchers = [];
   let user = null;
   let asked = null;
   let watching = false;
@@ -194,8 +181,6 @@
       }
       document.addEventListener('click', this.outside);
       accounts.add(this);
-      // The page's own button replaces the one beside the switcher.
-      if (!this.hasAttribute('fallback')) place();
       this.draw();
       watchLanguage();
       loadSession();
@@ -206,7 +191,6 @@
       // Closed, so that it does not come back open and without its resize listener.
       this.open(false);
       accounts.delete(this);
-      if (!this.hasAttribute('fallback')) place();
     }
 
     open(show) {
@@ -324,21 +308,9 @@
     }
   }
 
-  // Beside the first switcher of a page that has no <moilolon-account> of its own and no
-  // account="none".
-  const place = () => {
-    const own = [...accounts].some((account) => !account.hasAttribute('fallback'))
-      || switchers.some((switcher) => switcher.getAttribute('account') === 'none');
-    switchers.forEach((switcher, index) => switcher.showAccount(!own && index === 0));
-  };
-
   class MoilolonNav extends HTMLElement {
     connectedCallback() {
-      switchers.push(this);
-      if (this.shadowRoot) {
-        place();
-        return;
-      }
+      if (this.shadowRoot) return;
       const current = SITES.find((site) => site.id === this.getAttribute('current')) || SITES[0];
       const root = this.attachShadow({ mode: 'open' });
       root.innerHTML = `<style>${STYLES}</style>
@@ -376,27 +348,9 @@
         open(false);
         button.focus();
       });
-      place();
-    }
-
-    disconnectedCallback() {
-      switchers.splice(switchers.indexOf(this), 1);
-      place();
-    }
-
-    showAccount(show) {
-      if (show && !this.account) {
-        this.account = document.createElement('moilolon-account');
-        this.account.setAttribute('fallback', '');
-        this.shadowRoot.append(this.account);
-      } else if (!show && this.account) {
-        this.account.remove();
-        this.account = null;
-      }
     }
   }
 
-  // The account first: a page's own element is there before the switcher looks for it.
   if (!customElements.get('moilolon-account')) customElements.define('moilolon-account', MoilolonAccount);
   if (!customElements.get('moilolon-nav')) customElements.define('moilolon-nav', MoilolonNav);
 })();

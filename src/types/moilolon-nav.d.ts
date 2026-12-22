@@ -6,7 +6,7 @@ declare module 'react' {
   namespace JSX {
     interface IntrinsicElements {
       'moilolon-nav': DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement>
-        & { current?: string; account?: 'none' };
+        & { current?: string };
       'moilolon-account': DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement>;
     }
   }
