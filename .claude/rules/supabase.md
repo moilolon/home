@@ -81,19 +81,27 @@ first what is about to change:
    `[auth.external.github] enabled = false` first, then set it to `true` and push again.
 5. Check it with `supabase db query --remote -f supabase/verify.sql`, from the root of the repo
    (or paste the file whole in the SQL editor), as `postgres`. The result is one line per check,
-   `ok [migration] what`, and some `info` lines to read; the first check that fails ends the
-   script with an error, `FAILED [migration] what: expected <…>, found <…>`.
-    - It runs in one transaction that ends in `ROLLBACK` and creates nothing. To try the hooks and
-      the policies it inserts made-up rows (`allowed_users`, `auth.users`, `auth.identities`,
-      `contact_messages`), undone before the transaction ends: that is why `--read-only` does not
-      work with it.
+   `ok [migration] what`, `skipped [migration] what: why` for a case this run could not prove, and
+   some `info` lines to read; the first check that fails ends the script with an error,
+   `FAILED [migration] what: expected <…>, found <…>`.
+    - It writes nothing, not even rows it would undo: it is one `BEGIN READ ONLY` transaction that
+      ends in `ROLLBACK`. `--read-only` refuses it all the same, because that flag only takes
+      files made of plain `SELECT`s. Without it the CLI asks to confirm, and with no terminal it
+      stops unless `--yes` is given. Only the linked project works: `--remote=<postgres url>` does
+      not take several statements.
     - It checks the tables, columns, constraints, indexes, RLS and policies; what each role holds;
+      that `allowed_users` holds the owner of the migration and nobody else;
       that the sign-up function takes a listed GitHub id and refuses the rest; that the token
-      function gives a listed user their role and refuses one who is not listed or has no GitHub
-      identity or two; and that only a token with `user_role` = `owner` reads `contact_messages`.
+      function gives a listed user their role and refuses the rest; that the code of both is that
+      of the migration; and that only a token with `user_role` = `owner` reads `contact_messages`.
+    - The cases that need a row use what the database has, and never print it. With no message, no
+      user with a GitHub identity or none with two, those cases are skipped: the code of the hooks
+      and the expression of the policy are still compared with the migrations.
     - It does not see the settings of Auth (that the hooks are enabled, the providers):
       `supabase config diff` does.
     - A new migration adds its checks to it in the same pull request:
-      `supabase/supabase.test.ts` fails when it does not name what the migration creates.
+      `supabase/supabase.test.ts` fails when it does not name what the migration creates, or when
+      it does not have the hash of what the migration changes (the code of a hook, the comments,
+      the owner).
 
 Nothing else reaches the project: no command that writes to it runs outside this procedure.

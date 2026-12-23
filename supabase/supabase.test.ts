@@ -94,35 +94,62 @@ describe('verify.sql', () => {
   const migrations = [...sql.values()].map(code).join('\n');
   // Without the words inside quotes (names of privileges, messages), which run nothing
   const statements = text.replace(/'(?:[^']|'')*'/g, ' ');
+  // By name, so that a later migration that replaces a function is the one that counts
+  const bodies = new Map([...[...sql.values()].join('\n')
+    .matchAll(/^create\s+(?:or\s+replace\s+)?function\s+public\.(\w+)[\s\S]*?(\$\w*\$)([\s\S]*?)\2/gim)]
+    .map(([, name, , body]) => [name, body]));
   const names = (pattern: RegExp) => [...migrations.matchAll(pattern)].map((match) => match[1]);
 
-  it('is one transaction that ends in rollback', () => {
+  it('is one read-only transaction that ends in rollback', () => {
     const outside = statements.replace(/(\$\w*\$)[\s\S]*?\1/g, '$$$$');
     assert.deepEqual(
       outside.split(';').map((statement) => statement.trim().split(/\s+/)[0].toUpperCase()),
-      ['BEGIN', 'SET', 'DO', 'SELECT', 'ROLLBACK', ''],
+      ['BEGIN', 'SET', 'SET', 'SET', 'DO', 'SELECT', 'ROLLBACK', ''],
     );
-    assert.match(outside, /^\s*begin\s*;/i);
+    assert.match(outside, /^\s*begin\s+read\s+only\s*;/i);
     assert.match(outside, /;\s*rollback\s*;\s*$/i);
+    // SELECT INTO creates a table there; in the block it fills a variable
+    assert.doesNotMatch(outside, /\binto\b/i);
     // Nor does the block end the transaction by itself
     assert.equal(statements.match(/\b(?:commit|rollback|savepoint|prepare)\b/gi)!.length, 1);
   });
 
-  it('writes nothing but the made-up rows, and undoes them inside the block too', () => {
-    assert.doesNotMatch(statements, /\b(?:create|alter|drop|grant|revoke|truncate|update|delete|merge|copy|comment|call|execute|lock|notify|refresh|reindex|vacuum)\b/i);
-    // What reaches outside the transaction, or is not undone with it
-    assert.doesNotMatch(text, /\b(?:dblink\w*|setval|nextval|pg_notify|lo_\w+|net\.http\w*|cron\.\w+)\b/i);
-    assert.deepEqual(
-      [...statements.matchAll(/\binsert\s+into\s+([\w.]+)/gi)].map((match) => match[1]).sort(),
-      ['auth.identities', 'auth.users', 'public.allowed_users', 'public.contact_messages'],
-    );
-    assert.equal(statements.match(/\binsert\b/gi)!.length, 4);
-    const raised = text.search(/raise\s+exception\s+using\s+errcode\s*=\s*'VR001'/i);
-    assert.ok(raised > text.toLowerCase().lastIndexOf('insert into'), 'the rows are undone after they are written');
-    assert.match(text.slice(raised), /exception\s+when\s+sqlstate\s+'VR001'\s+then/i);
-    // Every setting lasts as long as the transaction
+  it('writes nothing, not even what it would undo', () => {
+    assert.doesNotMatch(statements, /\b(?:insert|update|delete|merge|truncate|copy|create|alter|drop|grant|revoke|comment|call|execute|lock|notify|refresh|reindex|vacuum)\b/i);
+    // Functions that write, or that reach outside the transaction
+    assert.doesNotMatch(text, /\b(?:dblink\w*|setval|nextval|pg_notify|pg_logical_\w+|pg_(?:terminate|cancel)_backend|pg_(?:try_)?advisory_\w+|lo_\w+|net\.http\w*|cron\.\w+)\b/i);
+    // The search_path is empty: what has no schema is Postgres's own. With one, only the hooks
+    // are called, and those only read
+    assert.match(statements, /^set\s+local\s+search_path\s*=\s*;/im);
+    const called = [...statements.matchAll(/([\w\x22]+\s*\.\s*[\w\x22]+)\s*\(/g)].map((match) => match[1]);
+    assert.deepEqual([...new Set(called)].sort(), [...bodies.keys()].map((name) => `public.${name}`).sort());
+    for (const [name, body] of bodies) {
+      assert.doesNotMatch(body, /\b(?:insert|update|delete|merge|truncate|execute|perform|create|alter|drop)\b/i, `${name} must only read`);
+    }
+    // Every setting lasts as long as the transaction, which stays read-only
     assert.doesNotMatch(statements, /\bset\s+(?!local\b)/i);
+    assert.doesNotMatch(statements, /\bread\s+write\b/i);
+    assert.doesNotMatch(text, /transaction_read_only/i);
     for (const [call] of text.matchAll(/set_config\(.*\);/g)) assert.match(call, /, true\);$/);
+  });
+
+  it('knows the code of each hook, as its last migration leaves it', () => {
+    for (const [name, body] of bodies) {
+      const hash = createHash('sha256').update(body).digest('hex');
+      assert.ok(text.includes(`'${name}', '${hash}'`), `verify.sql must expect the sha256 ${hash} of ${name}`);
+    }
+  });
+
+  it('knows the owner and the comments of the migrations by their hash', () => {
+    const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+    const rows = [...migrations.matchAll(/insert\s+into\s+public\.allowed_users[^;]*?values\s*\(\s*(\d+)\s*,\s*'\w+'\s*,\s*'(\w+)'\s*\)/gi)];
+    assert.equal(rows.length, 1);
+    assert.ok(text.includes(`'${sha256(`${rows[0][1]}:${rows[0][2]}`)}'`), 'the owner of the migrations');
+    const comments = new Map([...migrations.matchAll(/comment\s+on\s+(?:table|column)\s+(?:public\.)?([\w.]+)\s+is\s+'((?:[^']|'')*)'/gi)]
+      .map(([, name, comment]) => [name, comment.replace(/''/g, '\'')]));
+    assert.equal(comments.size, migrations.match(/\bcomment\s+on\b/gi)!.length);
+    const hash = sha256([...comments.keys()].sort().map((name) => `${name}: ${comments.get(name)}`).join('\n'));
+    assert.ok(text.includes(`'${hash}'`), `verify.sql must expect the sha256 ${hash} of the comments`);
   });
 
   it('names everything the migrations create, and has a check from each of them', () => {
@@ -154,7 +181,7 @@ describe('verify.sql', () => {
     const whole = read(new URL('verify.sql', dir));
     const [, id, login] = migrations.match(/values\s*\(\s*(\d+)\s*,\s*'(\w+)'/i)!;
     assert.ok(!whole.includes(id) && !whole.includes(login) && !whole.includes('@'));
-    for (const [digits] of whole.matchAll(/\d{6,}/g)) assert.match(digits, /^9{12}\d{6}$/);
+    for (const [digits] of whole.matchAll(/\b\d{6,}\b/g)) assert.match(digits, /^9{12}\d{6}$/);
   });
 });
 

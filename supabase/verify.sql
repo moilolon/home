@@ -1,61 +1,66 @@
 -- Proves that the database has what supabase/migrations/ defines and that it behaves as
 -- .claude/rules/supabase.md says. How to run it is in that rule, in *Applying*.
 --
--- It leaves nothing behind. Everything runs in one transaction that ends in ROLLBACK; the only
--- statements that write are the INSERTs of made-up rows, and they are also undone inside the DO
--- block, by an exception it raises and catches itself (VR001). It creates no object. The values
--- are invented: no real id, name or email is written here, and no row of the database is shown.
+-- It writes nothing, not even a row it would undo: it runs in one READ ONLY transaction, where
+-- Postgres refuses any write, and that ends in ROLLBACK. It only reads, calls the two hooks (which
+-- only read) and changes its role and settings until the transaction ends.
 --
--- It needs the role postgres (the made-up rows go in auth.users and auth.identities too), so a
--- read-only connection fails at the first INSERT.
+-- The cases that need a row use what the database already has, found when it runs. Nothing of it
+-- is printed: an answer is described in words, and an error of a hook or a policy by its code.
 --
 -- The result is one line per check, with the migration it comes from ("rule" is the rule file
 -- alone). The first check that fails raises an exception that says what it expected and what it
--- found, and nothing after it runs. Lines with "info" are facts to read, not checks.
+-- found, and nothing after it runs. A line with "skipped" is a case this run could not prove, and
+-- why; one with "info" is a fact to read. The last line counts them.
 --
 -- A new migration needs its checks here: supabase/supabase.test.ts looks for them.
 
-BEGIN;
+BEGIN READ ONLY;
 
 -- Every name is written with its schema, and so are the names Postgres prints back.
 SET LOCAL search_path = '';
+-- It gives up instead of waiting behind a change of the schema.
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
 
 DO $verify$
 DECLARE
   me CONSTANT TEXT := current_user;
   report TEXT[] := '{}';
   chk RECORD;
-  hooks_ran_as TEXT;
+  seen TEXT;
 
   -- What both hooks answer to whoever is not on the list: src/lib/sign-in-failure.ts looks for
   -- "not on the list" in it.
-  refusal CONSTANT TEXT := jsonb_build_object('error', jsonb_build_object(
-    'http_code', 403, 'message', 'This account is not on the list.'))::TEXT;
+  refusal CONSTANT JSONB := jsonb_build_object('error', jsonb_build_object(
+    'http_code', 403, 'message', 'This account is not on the list.'));
+  github CONSTANT JSONB := '{"provider": "github"}';
 
-  -- Made-up GitHub ids of 18 digits, the most the hooks take; the real ones are far shorter.
-  listed CONSTANT TEXT := '999999999999999001';
-  listed_too CONSTANT TEXT := '999999999999999002';
-  unlisted CONSTANT TEXT := '999999999999999003';
+  -- Read from the database in section 3, and never printed. NULL when there is none.
+  listed TEXT;
+  unlisted TEXT;
+  user_listed UUID;
+  user_role TEXT;
+  user_unlisted UUID;
+  user_with_two UUID;
+  user_not_github UUID;
+  user_bad_id UUID;
+  user_long_id UUID;
+  messages BIGINT;
 
-  -- Made-up users, one per case of the token hook.
-  user_listed CONSTANT UUID := gen_random_uuid();
-  user_unlisted CONSTANT UUID := gen_random_uuid();
-  user_without_identity CONSTANT UUID := gen_random_uuid();
-  user_with_two CONSTANT UUID := gen_random_uuid();
-  user_not_github CONSTANT UUID := gen_random_uuid();
-  user_bad_id CONSTANT UUID := gen_random_uuid();
-
-  message_id UUID;
-  seen TEXT;
+  answer JSONB;
+  no_hooks TEXT;
 BEGIN
   -- 1. Tables, columns, constraints, indexes and policies.
   FOR chk IN
     SELECT * FROM (VALUES
-      ('001', 'contact_messages is a table with row-level security on', 'r, rls on',
-        (SELECT format('%s, rls %s', c.relkind, CASE WHEN c.relrowsecurity THEN 'on' ELSE 'off' END)
+      ('001', 'contact_messages is a table with row-level security on', 'r, logged, rls on',
+        (SELECT format('%s, %s, rls %s%s', c.relkind, CASE c.relpersistence WHEN 'p' THEN 'logged' ELSE 'unlogged' END,
+           CASE WHEN c.relrowsecurity THEN 'on' ELSE 'off' END, CASE WHEN c.relforcerowsecurity THEN ' and forced' END)
          FROM pg_class c WHERE c.oid = to_regclass('public.contact_messages'))),
-      ('003', 'allowed_users is a table with row-level security on', 'r, rls on',
-        (SELECT format('%s, rls %s', c.relkind, CASE WHEN c.relrowsecurity THEN 'on' ELSE 'off' END)
+      ('003', 'allowed_users is a table with row-level security on', 'r, logged, rls on',
+        (SELECT format('%s, %s, rls %s%s', c.relkind, CASE c.relpersistence WHEN 'p' THEN 'logged' ELSE 'unlogged' END,
+           CASE WHEN c.relrowsecurity THEN 'on' ELSE 'off' END, CASE WHEN c.relforcerowsecurity THEN ' and forced' END)
          FROM pg_class c WHERE c.oid = to_regclass('public.allowed_users'))),
       ('rule', 'every table of public has row-level security on', 'none without it',
         (SELECT coalesce(string_agg(c.relname, ', ' ORDER BY c.relname), 'none without it')
@@ -132,17 +137,19 @@ BEGIN
 
       -- SECURITY INVOKER, and a search_path nobody can change
       ('003', 'before_user_created_hook is the function the migration defines',
-        '(event jsonb) returns jsonb, plpgsql, invoker, search_path=""',
-        (SELECT string_agg(format('(%s) returns %s, %s, %s, %s', pg_get_function_arguments(p.oid),
+        '(event jsonb) returns jsonb, plpgsql, volatile, invoker, search_path=""',
+        (SELECT string_agg(format('(%s) returns %s, %s, %s, %s, %s', pg_get_function_arguments(p.oid),
              pg_get_function_result(p.oid), l.lanname,
+             CASE p.provolatile WHEN 'v' THEN 'volatile' WHEN 's' THEN 'stable' ELSE 'immutable' END,
              CASE WHEN p.prosecdef THEN 'definer' ELSE 'invoker' END,
              coalesce(array_to_string(p.proconfig, ' '), 'no settings')), '; ')
          FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
          WHERE p.pronamespace = to_regnamespace('public') AND p.proname = 'before_user_created_hook')),
       ('003', 'custom_access_token_hook is the function the migration defines',
-        '(event jsonb) returns jsonb, plpgsql, invoker, search_path=""',
-        (SELECT string_agg(format('(%s) returns %s, %s, %s, %s', pg_get_function_arguments(p.oid),
+        '(event jsonb) returns jsonb, plpgsql, volatile, invoker, search_path=""',
+        (SELECT string_agg(format('(%s) returns %s, %s, %s, %s, %s', pg_get_function_arguments(p.oid),
              pg_get_function_result(p.oid), l.lanname,
+             CASE p.provolatile WHEN 'v' THEN 'volatile' WHEN 's' THEN 'stable' ELSE 'immutable' END,
              CASE WHEN p.prosecdef THEN 'definer' ELSE 'invoker' END,
              coalesce(array_to_string(p.proconfig, ' '), 'no settings')), '; ')
          FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
@@ -200,8 +207,45 @@ BEGIN
         'supabase_auth_admin',
         (SELECT string_agg(r, ',') FROM unnest(ARRAY['public', 'anon', 'authenticated', 'supabase_auth_admin']) r
          WHERE has_function_privilege(r, 'public.custom_access_token_hook(jsonb)', 'EXECUTE'))),
-      ('003', 'allowed_users has an owner', 'true',
-        (SELECT (count(*) > 0)::TEXT FROM public.allowed_users WHERE role = 'owner'))
+      -- Other roles, and privileges the list above does not know (MAINTAIN, from Postgres 17 on).
+      -- service_role is left out: what it holds is in the info lines.
+      ('001, 004', 'nobody else holds anything on contact_messages', 'authenticated=SELECT',
+        (SELECT string_agg(DISTINCT format('%s=%s', CASE WHEN x.grantee = 0 THEN 'public' ELSE pg_get_userbyid(x.grantee)::TEXT END, x.privilege_type), ', ')
+         FROM pg_class c, LATERAL (
+           SELECT * FROM aclexplode(c.relacl)
+           UNION ALL SELECT x.* FROM pg_attribute a, aclexplode(a.attacl) x WHERE a.attrelid = c.oid) x
+         WHERE c.oid = to_regclass('public.contact_messages')
+           AND x.grantee <> c.relowner AND x.grantee <> 'service_role'::regrole)),
+      ('003', 'nobody else holds anything on allowed_users', 'supabase_auth_admin=SELECT',
+        (SELECT string_agg(DISTINCT format('%s=%s', CASE WHEN x.grantee = 0 THEN 'public' ELSE pg_get_userbyid(x.grantee)::TEXT END, x.privilege_type), ', ')
+         FROM pg_class c, LATERAL (
+           SELECT * FROM aclexplode(c.relacl)
+           UNION ALL SELECT x.* FROM pg_attribute a, aclexplode(a.attacl) x WHERE a.attrelid = c.oid) x
+         WHERE c.oid = to_regclass('public.allowed_users')
+           AND x.grantee <> c.relowner AND x.grantee <> 'service_role'::regrole)),
+      ('003', 'nobody else may execute the hooks',
+        'before_user_created_hook=supabase_auth_admin, custom_access_token_hook=supabase_auth_admin',
+        (SELECT string_agg(DISTINCT format('%s=%s', p.proname, CASE WHEN x.grantee = 0 THEN 'public' ELSE pg_get_userbyid(x.grantee)::TEXT END), ', ')
+         FROM pg_proc p, aclexplode(p.proacl) x
+         WHERE p.pronamespace = to_regnamespace('public')
+           AND p.proname IN ('before_user_created_hook', 'custom_access_token_hook')
+           AND x.grantee <> p.proowner AND x.grantee <> 'service_role'::regrole)),
+      -- Not those of an extension, nor those of a trigger, which nobody can call
+      ('rule', 'anon and authenticated may execute no function of public', 'none',
+        (SELECT coalesce(string_agg(p.proname, ', ' ORDER BY p.proname), 'none') FROM pg_proc p
+         WHERE p.pronamespace = to_regnamespace('public')
+           AND p.prorettype NOT IN ('trigger'::regtype, 'event_trigger'::regtype)
+           AND NOT EXISTS (SELECT 1 FROM pg_depend d
+             WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+           AND (has_function_privilege('anon', p.oid, 'EXECUTE')
+             OR has_function_privilege('authenticated', p.oid, 'EXECUTE')))),
+      -- By the sha256 of "id:role", so that the id is neither written here nor printed
+      ('003', 'allowed_users holds the owner of the migration and nobody else', '1 row, the owner of the migration',
+        (SELECT format('%s row%s, %s', count(*), CASE WHEN count(*) <> 1 THEN 's' END,
+           CASE WHEN bool_or(encode(sha256(convert_to(format('%s:%s', u.github_id, u.role), 'UTF8')), 'hex')
+             = 'e382cd60fe8a976c181d6e0061fc9c2f2026e12a33d97a10af6bfa4f2b2ee5cb')
+             THEN 'the owner of the migration' ELSE 'without the owner of the migration' END)
+         FROM public.allowed_users u))
     ) AS c(source, name, expected, found)
   LOOP
     IF chk.found IS DISTINCT FROM chk.expected THEN
@@ -218,141 +262,220 @@ BEGIN
     SELECT string_agg(f, ', ') FROM unnest(ARRAY['before_user_created_hook', 'custom_access_token_hook']) f
     WHERE has_function_privilege('service_role', format('public.%I(jsonb)', f), 'EXECUTE')), 'neither hook'));
 
-  -- 3. Behaviour, with made-up rows. This inner block always ends in an exception: VR001 when
-  -- every check passed, caught below, or that of the check that failed. Both undo the rows and
-  -- the change of role; the variables keep their values.
+  -- 3. Behaviour, with what the database has.
+  SELECT min(u.github_id)::TEXT INTO listed
+  FROM public.allowed_users u WHERE u.github_id BETWEEN 0 AND 999999999999999999;
+  -- An id of 18 digits, the most the hooks take and far longer than the real ones, not on the list
+  SELECT min(n)::TEXT INTO unlisted
+  FROM generate_series(999999999999999000, 999999999999999999) n
+  WHERE NOT EXISTS (SELECT 1 FROM public.allowed_users u WHERE u.github_id = n);
+
+  -- One user per case of the token hook: how many GitHub identities each has, and which
+  WITH users AS (
+    SELECT i.user_id,
+      count(*) FILTER (WHERE i.provider = 'github') AS github_identities,
+      min(i.provider_id) FILTER (WHERE i.provider = 'github') AS github_id,
+      bool_or(i.provider <> 'github' AND EXISTS (
+        SELECT 1 FROM public.allowed_users u WHERE u.github_id::TEXT = i.provider_id)) AS listed_elsewhere
+    FROM auth.identities i GROUP BY i.user_id
+  ), cases AS (
+    SELECT users.*, u.role, users.github_id ~ '^[0-9]{1,18}$' AS good_id
+    FROM users LEFT JOIN public.allowed_users u ON u.github_id::TEXT = users.github_id
+  )
+  SELECT
+    (array_agg(c.user_id ORDER BY c.user_id) FILTER (WHERE c.github_identities = 1 AND c.role IS NOT NULL))[1],
+    (array_agg(c.role ORDER BY c.user_id) FILTER (WHERE c.github_identities = 1 AND c.role IS NOT NULL))[1],
+    (array_agg(c.user_id) FILTER (WHERE c.github_identities = 1 AND c.role IS NULL AND c.good_id))[1],
+    (array_agg(c.user_id) FILTER (WHERE c.github_identities > 1 AND c.role IS NOT NULL))[1],
+    (array_agg(c.user_id) FILTER (WHERE c.github_identities = 0 AND c.listed_elsewhere))[1],
+    (array_agg(c.user_id) FILTER (WHERE c.github_identities = 1 AND c.github_id !~ '^[0-9]+$'))[1],
+    (array_agg(c.user_id) FILTER (WHERE c.github_identities = 1 AND c.github_id ~ '^[0-9]{20,}$'))[1]
+  INTO user_listed, user_role, user_unlisted, user_with_two, user_not_github, user_bad_id, user_long_id
+  FROM cases c;
+
+  -- As this role sees them, which must be all of them: not if RLS applies to it
+  IF NOT row_security_active('public.contact_messages') THEN
+    SELECT count(*) INTO messages FROM public.contact_messages;
+  END IF;
+
+  -- The hooks run as the role Supabase Auth calls them with, where this one may become it. Some
+  -- projects do not let postgres: then they run as postgres, which RLS does not stop, and what
+  -- supabase_auth_admin can reach rests on the grants and the policy checked above.
   BEGIN
-    INSERT INTO public.allowed_users (github_id, login, role) VALUES
-      (listed::BIGINT, 'verify-one', 'verify-role'),
-      (listed_too::BIGINT, 'verify-two', 'verify-role');
-    INSERT INTO auth.users (id) VALUES
-      (user_listed), (user_unlisted), (user_without_identity), (user_with_two), (user_not_github), (user_bad_id);
-    INSERT INTO auth.identities (user_id, provider, provider_id, identity_data) VALUES
-      (user_listed, 'github', listed, '{}'),
-      (user_listed, 'verify-provider', unlisted, '{}'),
-      (user_unlisted, 'github', unlisted, '{}'),
-      (user_with_two, 'github', listed_too, '{}'),
-      (user_with_two, 'github', '999999999999999004', '{}'),
-      (user_not_github, 'verify-provider', listed, '{}'),
-      (user_bad_id, 'github', 'verify-not-a-number', '{}');
-    INSERT INTO public.contact_messages (name, email, subject, message)
-      VALUES ('verify', 'verify', 'verify', 'verify')
-      RETURNING id, format('%s, %s', status, attempts) INTO message_id, seen;
-
-    IF seen IS DISTINCT FROM 'pending, 0' THEN
-      RAISE EXCEPTION 'FAILED [001, 002] a new message is pending with no attempts: found <%>', seen;
-    END IF;
-    report := report || 'ok [001, 002] a new message is pending with no attempts'::TEXT;
-
-    -- The hooks run as the role Supabase Auth calls them with, where this one may become it. Some
-    -- projects do not let postgres: then they run as postgres, which RLS does not stop, and what
-    -- supabase_auth_admin can reach rests on the grants and the policy checked above.
-    BEGIN
-      SET LOCAL ROLE supabase_auth_admin;
-    EXCEPTION WHEN insufficient_privilege THEN
-      NULL;
-    END;
-    hooks_ran_as := current_user;
-
-    FOR chk IN
-      SELECT '003' AS source, 'before_user_created_hook ' || e.name AS name, e.expected,
-        public.before_user_created_hook(e.event)::TEXT AS found
-      FROM (VALUES
-        ('lets in a listed GitHub id', '{}', jsonb_build_object('user', jsonb_build_object(
-          'app_metadata', jsonb_build_object('provider', 'github'),
-          'user_metadata', jsonb_build_object('provider_id', listed, 'sub', listed)))),
-        ('takes the id from sub when there is no provider_id', '{}', jsonb_build_object('user', jsonb_build_object(
-          'app_metadata', jsonb_build_object('provider', 'github'),
-          'user_metadata', jsonb_build_object('sub', listed)))),
-        ('refuses an id that is not listed', refusal, jsonb_build_object('user', jsonb_build_object(
-          'app_metadata', jsonb_build_object('provider', 'github'),
-          'user_metadata', jsonb_build_object('provider_id', unlisted, 'sub', unlisted)))),
-        ('goes by provider_id before sub', refusal, jsonb_build_object('user', jsonb_build_object(
-          'app_metadata', jsonb_build_object('provider', 'github'),
-          'user_metadata', jsonb_build_object('provider_id', unlisted, 'sub', listed)))),
-        ('refuses a listed id of another provider', refusal, jsonb_build_object('user', jsonb_build_object(
-          'app_metadata', jsonb_build_object('provider', 'email'),
-          'user_metadata', jsonb_build_object('provider_id', listed)))),
-        ('refuses a listed id with no provider', refusal, jsonb_build_object('user', jsonb_build_object(
-          'user_metadata', jsonb_build_object('provider_id', listed)))),
-        ('refuses a user with no metadata', refusal, jsonb_build_object('user', jsonb_build_object(
-          'app_metadata', jsonb_build_object('provider', 'github')))),
-        ('refuses an empty event', refusal, '{}'::JSONB),
-        ('refuses an id that is not a number', refusal, jsonb_build_object('user', jsonb_build_object(
-          'app_metadata', jsonb_build_object('provider', 'github'),
-          'user_metadata', jsonb_build_object('provider_id', listed || ' or more')))),
-        ('refuses an id too long for a BIGINT, with no error', refusal, jsonb_build_object('user', jsonb_build_object(
-          'app_metadata', jsonb_build_object('provider', 'github'),
-          'user_metadata', jsonb_build_object('provider_id', repeat('9', 30)))))
-      ) AS e(name, expected, event)
-      UNION ALL
-      SELECT '003', 'custom_access_token_hook ' || e.name, e.expected,
-        public.custom_access_token_hook(e.event)::TEXT
-      FROM (VALUES
-        ('puts the role in the claims and keeps the rest of the event',
-          jsonb_build_object('user_id', user_listed, 'authentication_method', 'oauth',
-            'claims', jsonb_build_object('role', 'authenticated', 'user_role', 'verify-role'))::TEXT,
-          jsonb_build_object('user_id', user_listed, 'authentication_method', 'oauth',
-            'claims', jsonb_build_object('role', 'authenticated'))),
-        ('replaces a user_role that was already there',
-          jsonb_build_object('user_id', user_listed,
-            'claims', jsonb_build_object('user_role', 'verify-role'))::TEXT,
-          jsonb_build_object('user_id', user_listed,
-            'claims', jsonb_build_object('user_role', 'owner'))),
-        ('refuses a user who is not listed', refusal,
-          jsonb_build_object('user_id', user_unlisted, 'claims', '{}'::JSONB)),
-        ('refuses a user with no identity', refusal,
-          jsonb_build_object('user_id', user_without_identity, 'claims', '{}'::JSONB)),
-        ('refuses a user with two GitHub identities', refusal,
-          jsonb_build_object('user_id', user_with_two, 'claims', '{}'::JSONB)),
-        ('refuses a listed id of another provider', refusal,
-          jsonb_build_object('user_id', user_not_github, 'claims', '{}'::JSONB)),
-        ('refuses an id that is not a number', refusal,
-          jsonb_build_object('user_id', user_bad_id, 'claims', '{}'::JSONB)),
-        ('refuses an event with no user', refusal, '{"claims": {}}'::JSONB)
-      ) AS e(name, expected, event)
-    LOOP
-      IF chk.found IS DISTINCT FROM chk.expected THEN
-        RAISE EXCEPTION 'FAILED [%] %: expected <%>, found <%>', chk.source, chk.name, chk.expected, chk.found;
-      END IF;
-      report := report || format('ok [%s] %s', chk.source, chk.name);
-    END LOOP;
-    PERFORM set_config('role', me, true);
-    report := report || format('info the hooks ran as %s', hooks_ran_as);
-
-    -- Who reads the made-up message, with the claims PostgREST would set for each request.
-    PERFORM set_config('request.jwt.claim', '', true);
-    FOR chk IN
-      SELECT * FROM (VALUES
-        ('004', 'a token with user_role owner reads contact_messages', 'authenticated', '{"user_role": "owner"}', 'the message'),
-        ('004', 'a token with another user_role reads no message', 'authenticated', '{"user_role": "verify-role"}', 'no row'),
-        ('004', 'a token with no user_role reads no message', 'authenticated', '{"role": "authenticated"}', 'no row'),
-        ('004', 'a user_role inside user_metadata reads no message', 'authenticated', '{"user_metadata": {"user_role": "owner"}}', 'no row'),
-        ('004', 'authenticated with no token reads no message', 'authenticated', '', 'no row'),
-        ('001', 'anon is denied contact_messages, whatever the token says', 'anon', '{"user_role": "owner"}', 'denied')
-      ) AS c(source, name, role, claims, expected)
-    LOOP
-      PERFORM set_config('request.jwt.claims', chk.claims, true);
-      PERFORM set_config('role', chk.role, true);
-      BEGIN
-        SELECT CASE WHEN count(*) = 0 THEN 'no row'
-                    WHEN count(*) FILTER (WHERE m.id = message_id) = 1 THEN 'the message'
-                    ELSE 'other rows' END
-          INTO seen FROM public.contact_messages m;
-      EXCEPTION WHEN insufficient_privilege THEN
-        seen := 'denied';
-      END;
-      PERFORM set_config('role', me, true);
-      IF seen IS DISTINCT FROM chk.expected THEN
-        RAISE EXCEPTION 'FAILED [%] %: expected <%>, found <%>', chk.source, chk.name, chk.expected, seen;
-      END IF;
-      report := report || format('ok [%s] %s', chk.source, chk.name);
-    END LOOP;
-
-    RAISE EXCEPTION USING ERRCODE = 'VR001', MESSAGE = 'undo the made-up rows';
-  EXCEPTION WHEN SQLSTATE 'VR001' THEN
+    SET LOCAL ROLE supabase_auth_admin;
+  EXCEPTION WHEN insufficient_privilege THEN
     NULL;
   END;
+  report := report || format('info the hooks run as %s', current_user);
+  IF NOT (has_function_privilege('public.before_user_created_hook(jsonb)', 'EXECUTE')
+    AND has_function_privilege('public.custom_access_token_hook(jsonb)', 'EXECUTE')) THEN
+    no_hooks := format('%s may not execute the hooks', current_user);
+  END IF;
+
+  FOR chk IN
+    SELECT * FROM (VALUES
+      ('003', 'before_user_created_hook', 'lets in a listed GitHub id', 'let in', NULL,
+        jsonb_build_object('user', jsonb_build_object('app_metadata', github,
+          'user_metadata', jsonb_build_object('provider_id', listed, 'sub', listed)))),
+      ('003', 'before_user_created_hook', 'takes the id from sub when there is no provider_id', 'let in', NULL,
+        jsonb_build_object('user', jsonb_build_object('app_metadata', github,
+          'user_metadata', jsonb_build_object('sub', listed)))),
+      ('003', 'before_user_created_hook', 'refuses an id that is not listed', 'refused', NULL,
+        jsonb_build_object('user', jsonb_build_object('app_metadata', github,
+          'user_metadata', jsonb_build_object('provider_id', unlisted, 'sub', unlisted)))),
+      ('003', 'before_user_created_hook', 'goes by provider_id before sub', 'refused', NULL,
+        jsonb_build_object('user', jsonb_build_object('app_metadata', github,
+          'user_metadata', jsonb_build_object('provider_id', unlisted, 'sub', listed)))),
+      ('003', 'before_user_created_hook', 'refuses a listed id of another provider', 'refused', NULL,
+        jsonb_build_object('user', jsonb_build_object('app_metadata', '{"provider": "email"}'::JSONB,
+          'user_metadata', jsonb_build_object('provider_id', listed)))),
+      ('003', 'before_user_created_hook', 'refuses a listed id with no provider', 'refused', NULL,
+        jsonb_build_object('user', jsonb_build_object(
+          'user_metadata', jsonb_build_object('provider_id', listed)))),
+      ('003', 'before_user_created_hook', 'refuses a user with no metadata', 'refused', NULL,
+        jsonb_build_object('user', jsonb_build_object('app_metadata', github))),
+      ('003', 'before_user_created_hook', 'refuses an empty event', 'refused', NULL, '{}'::JSONB),
+      ('003', 'before_user_created_hook', 'refuses an id that is not a number', 'refused', NULL,
+        jsonb_build_object('user', jsonb_build_object('app_metadata', github,
+          'user_metadata', jsonb_build_object('provider_id', listed || ' or more')))),
+      ('003', 'before_user_created_hook', 'refuses an id too long for a BIGINT, with no error', 'refused', NULL,
+        jsonb_build_object('user', jsonb_build_object('app_metadata', github,
+          'user_metadata', jsonb_build_object('provider_id', repeat('9', 30))))),
+
+      ('003', 'custom_access_token_hook', 'puts the role in the claims and keeps the rest of the event', 'the role added',
+        CASE WHEN user_listed IS NULL THEN 'no user has one GitHub identity that is listed' END,
+        jsonb_build_object('user_id', user_listed, 'authentication_method', 'oauth',
+          'claims', '{"role": "authenticated"}'::JSONB)),
+      ('003', 'custom_access_token_hook', 'replaces a user_role that was already there', 'the role added',
+        CASE WHEN user_listed IS NULL THEN 'no user has one GitHub identity that is listed' END,
+        jsonb_build_object('user_id', user_listed,
+          'claims', jsonb_build_object('user_role', 'not ' || user_role))),
+      ('003', 'custom_access_token_hook', 'refuses a user who is not listed', 'refused',
+        CASE WHEN user_unlisted IS NULL THEN 'every user with one GitHub identity is listed' END,
+        jsonb_build_object('user_id', user_unlisted, 'claims', '{}'::JSONB)),
+      ('003', 'custom_access_token_hook', 'refuses a user with no identity', 'refused', NULL,
+        jsonb_build_object('user_id', gen_random_uuid(), 'claims', '{}'::JSONB)),
+      ('003', 'custom_access_token_hook', 'refuses a user with two GitHub identities', 'refused',
+        CASE WHEN user_with_two IS NULL THEN 'no user has a listed one and another' END,
+        jsonb_build_object('user_id', user_with_two, 'claims', '{}'::JSONB)),
+      ('003', 'custom_access_token_hook', 'refuses a listed id of another provider', 'refused',
+        CASE WHEN user_not_github IS NULL THEN 'no user has one' END,
+        jsonb_build_object('user_id', user_not_github, 'claims', '{}'::JSONB)),
+      ('003', 'custom_access_token_hook', 'refuses an id that is not a number', 'refused',
+        CASE WHEN user_bad_id IS NULL THEN 'no user has one' END,
+        jsonb_build_object('user_id', user_bad_id, 'claims', '{}'::JSONB)),
+      ('003', 'custom_access_token_hook', 'refuses an id too long for a BIGINT, with no error', 'refused',
+        CASE WHEN user_long_id IS NULL THEN 'no user has one' END,
+        jsonb_build_object('user_id', user_long_id, 'claims', '{}'::JSONB)),
+      ('003', 'custom_access_token_hook', 'refuses an event with no user', 'refused', NULL,
+        '{"claims": {}}'::JSONB)
+    ) AS c(source, hook, name, expected, skipped, event)
+  LOOP
+    IF coalesce(no_hooks, chk.skipped) IS NOT NULL THEN
+      report := report || format('skipped [%s] %s %s: %s', chk.source, chk.hook, chk.name, coalesce(no_hooks, chk.skipped));
+      CONTINUE;
+    END IF;
+    BEGIN
+      IF chk.hook = 'before_user_created_hook' THEN
+        answer := public.before_user_created_hook(chk.event);
+      ELSE
+        answer := public.custom_access_token_hook(chk.event);
+      END IF;
+      seen := CASE
+        WHEN answer = refusal THEN 'refused'
+        WHEN answer = '{}' THEN 'let in'
+        WHEN answer = chk.event THEN 'the event as it was'
+        WHEN answer = chk.event || jsonb_build_object('claims', chk.event->'claims' || jsonb_build_object('user_role', user_role))
+          THEN 'the role added'
+        ELSE 'another answer' END;
+    EXCEPTION WHEN OTHERS THEN
+      -- Its message could quote the id
+      seen := 'error ' || SQLSTATE;
+    END;
+    IF seen IS DISTINCT FROM chk.expected THEN
+      RAISE EXCEPTION 'FAILED [%] % %: expected <%>, found <%>', chk.source, chk.hook, chk.name, chk.expected, seen;
+    END IF;
+    report := report || format('ok [%s] %s %s', chk.source, chk.hook, chk.name);
+  END LOOP;
+  PERFORM set_config('role', me, true);
+
+  -- The cases skipped above rest on this: the code of the hooks is that of the migration.
+  FOR chk IN
+    SELECT e.source, e.hook || ' has the code of the migration' AS name, e.expected,
+      (SELECT encode(sha256(convert_to(replace(p.prosrc, E'\r', ''), 'UTF8')), 'hex') FROM pg_proc p
+       WHERE p.pronamespace = to_regnamespace('public') AND p.proname = e.hook) AS found
+    FROM (VALUES
+      ('003', 'before_user_created_hook', '0d3cca7a97f80d2f3a5bd157280ec51dad557f6febbb1f2d661172f93be8b21b'),
+      ('003', 'custom_access_token_hook', '8d806aec88e8504a61e4d7f4477a823618c34893cf46cf6da6b5a1794e39ab90')
+    ) AS e(source, hook, expected)
+  LOOP
+    IF chk.found IS DISTINCT FROM chk.expected THEN
+      RAISE EXCEPTION 'FAILED [%] %: expected sha256 <%>, found <%>', chk.source, chk.name, chk.expected, chk.found;
+    END IF;
+    report := report || format('ok [%s] %s', chk.source, chk.name);
+  END LOOP;
+
+  -- A new message would need a write. Its defaults are checked above, but a trigger could change it.
+  report := report || 'skipped [001, 002] a new message is pending with no attempts: it needs a write'::TEXT;
+  report := report || format('info triggers on contact_messages and allowed_users: %s', coalesce((
+    SELECT string_agg(g.tgname, ', ' ORDER BY g.tgname) FROM pg_trigger g
+    WHERE NOT g.tgisinternal
+      AND g.tgrelid IN (to_regclass('public.contact_messages'), to_regclass('public.allowed_users'))), 'none'));
+  report := report || format('info the comments of the two tables are those of the migrations: %s', (
+    SELECT CASE WHEN encode(sha256(convert_to(string_agg(format('%s: %s', o.name, o.description), E'\n' ORDER BY o.name COLLATE "C"), 'UTF8')), 'hex')
+      = '6aff2dd1fe7ae33b55b9ad3fd1f485675ac2f29f657c1e7d0400f1f5764cc287' THEN 'yes' ELSE 'no' END
+    FROM (SELECT concat_ws('.', c.relname, a.attname) AS name, d.description
+      FROM pg_description d
+      JOIN pg_class c ON c.oid = d.objoid
+      LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.objsubid AND d.objsubid > 0
+      WHERE d.classoid = 'pg_class'::regclass
+        AND c.oid IN (to_regclass('public.contact_messages'), to_regclass('public.allowed_users'))) o));
+
+  -- Who reads the messages, with the claims PostgREST would set for each request, against what this
+  -- role counts. With no message, reading all and reading none are the same: only anon is proved.
+  PERFORM set_config('request.jwt.claim', '', true);
+  FOR chk IN
+    SELECT * FROM (VALUES
+      ('004', 'a token with user_role owner reads every message', 'authenticated', '{"user_role": "owner"}', 'all'),
+      ('004', 'a token with another user_role reads no message', 'authenticated', '{"user_role": "not owner"}', 'none'),
+      ('004', 'a token with no user_role reads no message', 'authenticated', '{"role": "authenticated"}', 'none'),
+      ('004', 'a user_role inside user_metadata reads no message', 'authenticated', '{"user_metadata": {"user_role": "owner"}}', 'none'),
+      ('004', 'authenticated with no token reads no message', 'authenticated', '', 'none'),
+      ('001', 'anon is denied contact_messages, whatever the token says', 'anon', '{"user_role": "owner"}', 'denied')
+    ) AS c(source, name, role, claims, expected)
+  LOOP
+    seen := CASE
+      WHEN chk.expected = 'denied' THEN NULL
+      WHEN messages IS NULL THEN format('RLS applies to %s, which cannot count the messages', me)
+      WHEN messages = 0 THEN 'there is no message' END;
+    IF seen IS NULL THEN
+      BEGIN
+        PERFORM set_config('role', chk.role, true);
+      EXCEPTION WHEN insufficient_privilege THEN
+        seen := format('%s may not become %s', me, chk.role);
+      END;
+    END IF;
+    IF seen IS NOT NULL THEN
+      report := report || format('skipped [%s] %s: %s', chk.source, chk.name, seen);
+      CONTINUE;
+    END IF;
+    PERFORM set_config('request.jwt.claims', chk.claims, true);
+    BEGIN
+      SELECT CASE count(*) WHEN 0 THEN 'none' WHEN messages THEN 'all' ELSE 'some' END
+        INTO seen FROM public.contact_messages;
+    EXCEPTION
+      WHEN insufficient_privilege THEN seen := 'denied';
+      WHEN OTHERS THEN seen := 'error ' || SQLSTATE;
+    END;
+    PERFORM set_config('role', me, true);
+    IF seen IS DISTINCT FROM chk.expected THEN
+      RAISE EXCEPTION 'FAILED [%] %: expected <%>, found <%>', chk.source, chk.name, chk.expected, seen;
+    END IF;
+    report := report || format('ok [%s] %s', chk.source, chk.name);
+  END LOOP;
+
+  report := report || (SELECT format('info %s checks passed, %s skipped',
+    count(*) FILTER (WHERE r LIKE 'ok %'), count(*) FILTER (WHERE r LIKE 'skipped %')) FROM unnest(report) r);
 
   -- For the SELECT below; it lasts as long as the transaction.
   PERFORM set_config('verify.report', array_to_string(report, E'\n'), true);
