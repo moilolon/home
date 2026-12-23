@@ -16,6 +16,12 @@ const UNREACHABLE_HEADER = 'x-moilolon-auth-unreachable';
 const NOBODY_NAMES = ['AuthInvalidJwtError', 'AuthSessionMissingError'];
 const NOBODY_CODES = ['bad_jwt', 'session_expired', 'user_not_found'];
 
+// What `getClaims` throws, and does not return, for a token whose `alg` is not the one of its key:
+// supabase-js for one it does not know, and Node.js when the key is of another kind. A key that is
+// broken says something else ("Invalid keyData").
+const isWrongAlg = (error: unknown) => error instanceof Error
+  && (error.message === 'Invalid alg claim' || /^(Invalid )?JWK "(kty|crv|alg)"/.test(error.message));
+
 /** The session, from a verified token; `null` when there is nobody for sure; or `UNKNOWN`. */
 export async function readSession(): Promise<Session | null | typeof UNKNOWN> {
   if ((await headers()).has(UNREACHABLE_HEADER)) return UNKNOWN;
@@ -24,10 +30,10 @@ export async function readSession(): Promise<Session | null | typeof UNKNOWN> {
   let answer;
   try {
     answer = await auth.getClaims();
-  } catch {
-    // What Supabase or the network does comes in `error`. It only throws for a token that no key
-    // can verify (an `alg` that is not the key's), which is no session.
-    return null;
+  } catch (error) {
+    // No key can verify that token, so it is no session. Anything else it throws says nothing of the
+    // visitor: for example, the signing keys answered with a 200 but not as a list.
+    return isWrongAlg(error) ? null : UNKNOWN;
   }
 
   const { data, error } = answer;

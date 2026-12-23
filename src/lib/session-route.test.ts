@@ -113,6 +113,7 @@ describe('GET /api/session', () => {
     ['with the marker alone', () => 'moilolon-session=1', {}],
     ['for a forged signature', () => cookie(forger.privateKey), {}],
     ['for an alg that is not the one of the key', () => cookie(project.privateKey, { alg: 'RS256' }), {}],
+    ['for an alg that nobody knows', () => cookie(project.privateKey, { alg: 'none' }), {}],
     ['for a cookie that is no session', () => 'sb-fake-auth-token=junk; moilolon-session=1', {}],
     ['when the renewal is refused', expired, { token: fails(400, 'refresh_token_not_found') }],
     ['when the hook refuses the renewal', expired, { token: fails(403) }],
@@ -139,6 +140,7 @@ describe('GET /api/session', () => {
     ['the keys answer 429', good, { keys: fails(429) }],
     ['the keys answer 500', good, { keys: fails(500) }],
     ['the publishable key is refused', good, { keys: fails(401) }],
+    ['the key is broken', good, { keys: () => Response.json({ keys: [{ kid, kty: 'EC' }] }) }],
     ['the user is unreachable', symmetric, { user: unreachable }],
     ['the user answers 500', symmetric, { user: fails(500) }],
   ];
@@ -174,5 +176,12 @@ describe('GET /api/session', () => {
       .map(([name, value]) => [name.slice(prefix.length), value]));
     isUnknown(await ask(cookies, headers));
     assert.equal(asked, 0);
+  });
+
+  // The last one: supabase-js keeps these keys in memory, and no later case could read others.
+  it('answers 503 and changes no cookie when the keys are not a list', async () => {
+    failing = { keys: () => Response.json({ keys: {} }) };
+    isUnknown(await ask(good()));
+    assert.equal(asked, 1);
   });
 });

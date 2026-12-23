@@ -93,9 +93,15 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   role, or nobody; no cache, and CORS with credentials only for the exact origin of an allowed
   host). home has no private route.
 - `/api/session` says nobody (and removes `moilolon-session`, whether or not session cookies came)
-  only when it is sure. When Supabase could not be asked (no answer, a 429, a 5xx, a refused
-  publishable key) it answers 503 and changes no cookie, and the sites keep what they knew. The
-  package's `getSession` gives `null` for both, so `src/lib/read-session.ts` reads the error itself.
+  only when it is sure: no session, one Supabase refused to renew, or a token that is not good
+  (forged, an `alg` that is not its key's, or `bad_jwt`, `session_expired`, `session_not_found` or
+  `user_not_found` from Supabase). `bad_jwt` counts although the refresh token may still be good (a
+  revoked signing key, or a token that expires while its renewal gets a 429): then the visitor
+  looks signed out until they sign in again, but a forged cookie does not keep the marker for ever.
+- Anything else (no answer, a 429, a 5xx, a refused publishable key, signing keys that cannot be
+  read) is a 503, and the sites keep what they knew. home changes no cookie in it, but it may carry
+  the session the package renewed before the failure: the old refresh token is spent. The package's
+  `getSession` gives `null` for both, so `src/lib/read-session.ts` reads the error itself.
 - The back link of `/login` names the site `next` belongs to and goes to its root (not the page,
   which may be private); `src/lib/sites.ts` reads the names from `SITES` in `public/nav.js`, so
   its entries keep their one-line form.
