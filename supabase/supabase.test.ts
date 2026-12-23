@@ -93,7 +93,7 @@ describe('verify.sql', () => {
   const text = code(read(new URL('verify.sql', dir)));
   const migrations = [...sql.values()].map(code).join('\n');
   // Without the words inside quotes (names of privileges, messages), which run nothing
-  const statements = text.replace(/'(?:[^']|'')*'/g, "''");
+  const statements = text.replace(/'(?:[^']|'')*'/g, ' ');
   const names = (pattern: RegExp) => [...migrations.matchAll(pattern)].map((match) => match[1]);
 
   it('is one transaction that ends in rollback', () => {
