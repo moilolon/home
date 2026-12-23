@@ -123,14 +123,16 @@ describe('config.toml', () => {
   it('has hooks that refuse with a message the callback of the login recognises', () => {
     // By name, so that a later migration that replaces a function is the one that counts
     const bodies = new Map([...[...sql.values()].map(code).join('\n')
-      .matchAll(/create\s+(?:or\s+replace\s+)?function\s+public\.(\w+)[\s\S]*?\$\$([\s\S]*?)\$\$/gi)]
-      .map(([, name, body]) => [name, body]));
+      .matchAll(/create\s+(?:or\s+replace\s+)?function\s+public\.(\w+)[\s\S]*?(\$\w*\$)([\s\S]*?)\2/gi)]
+      .map(([, name, , body]) => [name, body]));
     const hooks = [...declared.matchAll(/pg-functions:\/\/postgres\/public\/(\w+)/g)];
     assert.equal(hooks.length, 2);
     for (const [, name] of hooks) {
       const body = bodies.get(name);
       assert.ok(body, `the body of ${name} was not found`);
-      const refusals = body.match(/'error'/g) ?? [];
+      // The error it answers with, in SQL or in a JSON literal, or one it raises (RAISE alone too)
+      const refusals = body
+        .match(/'error'|"error"|\braise\b(?!\s+(?:debug|log|info|notice|warning)\b)/gi) ?? [];
       const messages = [...body.matchAll(/'message'\s*,\s*'((?:[^']|'')*)'/g)];
       assert.ok(refusals.length > 0, `${name} refuses nobody`);
       assert.equal(messages.length, refusals.length, `a refusal of ${name} has no literal message`);

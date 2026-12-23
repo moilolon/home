@@ -413,6 +413,7 @@ describe('/auth/callback', () => {
     const script = encodeURIComponent('<script>alert(1)</script>');
     const cases = [
       ['error=access_denied&error_description=The+user+denied', '/login?error=cancelled'],
+      ['error=access_denied&error_code=provider_disabled', '/login?error=failed'],
       [`error=server_error&error_code=x&error_description=${script}`, '/login?error=failed'],
       ['', '/login?error=failed'],
     ];
@@ -421,6 +422,22 @@ describe('/auth/callback', () => {
       assert.equal(response.headers.get('location'), location, query);
       noSession(response);
     }
+  });
+
+  it('keeps the next in /login when the URL brings the error', async () => {
+    const response = await back('https://dashboard.moilolon.com/messages', 'error=access_denied');
+    assert.equal(
+      response.headers.get('location'),
+      '/login?error=cancelled&next=https%3A%2F%2Fdashboard.moilolon.com%2Fmessages',
+    );
+  });
+
+  it('is a failed sign-in, with its next, when the exchange throws', async () => {
+    // A 200 with no object in it: supabase-js throws instead of returning an error
+    answer = () => Response.json(null);
+    const response = await back('/x');
+    assert.equal(response.headers.get('location'), '/login?error=failed&next=%2Fx');
+    noSession(response);
   });
 
   eachCookieDomain('removes the verifiers however the sign-in ends, never the session', async (scoped) => {

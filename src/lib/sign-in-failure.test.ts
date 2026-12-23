@@ -11,6 +11,15 @@ describe('signInFailure', () => {
     assert.equal(signInFailure({ error: 'access_denied', message }), 'no-access');
   });
 
+  it('is no-access in any casing and with other text around the message', () => {
+    for (const message of [
+      'THIS ACCOUNT IS NOT ON THE LIST.',
+      'Error running hook: this account is not on the list. (403)',
+    ]) {
+      assert.equal(signInFailure({ message }), 'no-access', message);
+    }
+  });
+
   it('is cancelled when the visitor said no at GitHub: access_denied with no error_code', () => {
     assert.equal(signInFailure({ error: 'access_denied' }), 'cancelled');
     assert.equal(
