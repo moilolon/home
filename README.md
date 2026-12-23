@@ -74,8 +74,9 @@ The site switcher open, with the three sites under the domain.
   list. The session is a cookie of the whole domain that JavaScript cannot read, made with
   [`@moilolon/auth`](https://github.com/moilolon/auth). Only these routes run a function; the
   page is still a file.
-- **Adding a site** is a card in `src/app/page.tsx`, its texts in `src/lib/strings.ts` and its
-  entry in `public/nav.js`.
+- **Adding a site:** first its host must be allowed in `@moilolon/auth`, which needs a release
+  of that package and taking it here: without it the site has no sign-in. Then its card in
+  `src/app/page.tsx`, its texts in `src/lib/strings.ts` and its entry in `public/nav.js`.
 
 ---
 
