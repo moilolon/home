@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { safeNext } from '@moilolon/auth';
+import { allowedHosts, safeNext } from '@moilolon/auth';
 import { siteOf, sites } from './sites.ts';
 
 delete process.env.AUTH_ALLOWED_HOSTS;
@@ -15,6 +15,16 @@ function declared(): unknown[] {
   assert.ok(array, 'public/nav.js no longer declares `const SITES = [...];`');
   return new Function(`return ${array[1]};`)();
 }
+
+describe('the sites of nav.js', () => {
+  // Without it a site has a card and no sign-in: /api/session refuses it and its next is dropped
+  it('are all hosts that @moilolon/auth allows', () => {
+    const allowed = allowedHosts();
+    const missing = sites().map((site) => new URL(site.url).host)
+      .filter((host) => !allowed.includes(host));
+    assert.deepEqual(missing, [], 'allow these hosts in @moilolon/auth and take its release first');
+  });
+});
 
 // What /login does with the `next` of its address
 const back = (next?: string) => siteOf(safeNext(next));

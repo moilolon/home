@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { initScript, labelsScript } from './preferences.ts';
+import { initScript, labelsScript, preferenceCookie } from './preferences.ts';
 import { LANGS, STRINGS } from './strings.ts';
 
 interface Page {
@@ -43,6 +43,29 @@ describe('initScript', () => {
       run({ cookie: 'moilolon-lang=de; moilolon-theme=blue', dark: true }),
       { lang: 'en', theme: 'dark' },
     );
+  });
+});
+
+// The other sites read these cookies: the exact text is the contract with them
+describe('preferenceCookie', () => {
+  it('is a cookie of the whole domain, on moilolon.com and under it', () => {
+    for (const host of ['moilolon.com', 'www.moilolon.com']) {
+      assert.equal(
+        preferenceCookie('theme', 'dark', host),
+        'moilolon-theme=dark; domain=.moilolon.com; path=/; max-age=31536000; samesite=lax; secure',
+      );
+      assert.equal(
+        preferenceCookie('lang', 'es', host),
+        'moilolon-lang=es; domain=.moilolon.com; path=/; max-age=31536000; samesite=lax; secure',
+      );
+    }
+  });
+
+  it('is none away from the domain', () => {
+    for (const host of ['localhost', 'home.vercel.app', 'evil-moilolon.com', 'moilolon.com.evil.com']) {
+      assert.equal(preferenceCookie('theme', 'dark', host), null, host);
+      assert.equal(preferenceCookie('lang', 'es', host), null, host);
+    }
   });
 });
 

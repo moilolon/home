@@ -51,6 +51,13 @@ export function readTheme(): Theme {
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 }
 
+/** The cookie that shares a choice with the other sites, or `null` away from the domain. */
+export function preferenceCookie(key: 'lang' | 'theme', value: string, host: string) {
+  if (host !== SHARED_DOMAIN && !host.endsWith(`.${SHARED_DOMAIN}`)) return null;
+  return `moilolon-${key}=${value}; domain=.${SHARED_DOMAIN}; path=/; `
+    + 'max-age=31536000; samesite=lax; secure';
+}
+
 // Applies the choice to the page and keeps it, in the cookie of the domain and in the storage.
 export function choose(key: 'lang', value: Lang): void;
 export function choose(key: 'theme', value: Theme): void;
@@ -61,11 +68,8 @@ export function choose(key: 'lang' | 'theme', value: string) {
     document.documentElement.dataset.theme = value;
   }
 
-  const host = window.location.hostname;
-  if (host === SHARED_DOMAIN || host.endsWith(`.${SHARED_DOMAIN}`)) {
-    document.cookie = `moilolon-${key}=${value}; domain=.${SHARED_DOMAIN}; path=/; `
-      + 'max-age=31536000; samesite=lax; secure';
-  }
+  const cookie = preferenceCookie(key, value, window.location.hostname);
+  if (cookie) document.cookie = cookie;
   try {
     localStorage.setItem(key, value);
   } catch {
