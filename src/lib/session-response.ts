@@ -1,7 +1,8 @@
 // What /api/session answers, for a session already read.
 import type { Session } from '@moilolon/auth';
 import { NextResponse, type NextRequest } from 'next/server.js';
-import { allowedOrigin, clearMarker, hasSessionCookie, SESSION_MARKER, setMarker } from './auth.ts';
+import { allowedOrigin, clearMarker, SESSION_MARKER, setMarker } from './auth.ts';
+import { UNKNOWN } from './read-session.ts';
 
 export interface User {
   name: string;
@@ -22,21 +23,27 @@ function userOf(session: Session): User {
   };
 }
 
-export function sessionResponse(request: NextRequest, session: Session | null) {
+/** `UNKNOWN` answers a 503 and no user: it is not «nobody», and it changes no cookie. */
+export function sessionResponse(
+  request: NextRequest,
+  session: Session | null | typeof UNKNOWN,
+) {
+  const unknown = session === UNKNOWN;
   const response = NextResponse.json(
-    { user: session ? userOf(session) : null },
-    { headers: { 'Cache-Control': 'no-store', 'Vary': 'Origin' } },
+    unknown ? { error: 'unavailable' } : { user: session ? userOf(session) : null },
+    { status: unknown ? 503 : 200, headers: { 'Cache-Control': 'no-store', 'Vary': 'Origin' } },
   );
   const origin = allowedOrigin(request.headers.get('origin'));
   if (origin) {
     response.headers.set('Access-Control-Allow-Origin', origin);
     response.headers.set('Access-Control-Allow-Credentials', 'true');
   }
+  if (unknown) return response;
   if (session) {
     setMarker(response);
-  } else if (request.cookies.has(SESSION_MARKER) && !hasSessionCookie(request)) {
-    // The refresh was rejected (proxy.ts took the session cookies off the request) or the
-    // session is gone. After a 429 or a network error they are still there, and so is the marker.
+  } else if (request.cookies.has(SESSION_MARKER)) {
+    // Also when session cookies came: they are of no session, and the marker would keep every site
+    // asking.
     clearMarker(response);
   }
   return response;
