@@ -79,12 +79,21 @@ first what is about to change:
 4. `supabase config push`. **Order:** the hooks are in place before GitHub is enabled, so there
    is never a moment when anyone can sign up. With the hooks not yet enabled, push with
    `[auth.external.github] enabled = false` first, then set it to `true` and push again.
-5. Check it with `supabase db query --remote -f verify.sql` (or the SQL editor). The script is
-   one `DO` block that always ends in `RAISE EXCEPTION`, so nothing is left behind and the
-   message is the result. It checks that the sign-up function rejects an id that is not listed
-   and accepts the owner's (through a fake event, which inserts nothing); that the token function
-   gives the role to a listed user and fails for one with no row, no identity or two; that
-   `contact_messages` reads with `user_role` `owner` and not without it nor as `anon`; and, with
-   `has_table_privilege` and `has_function_privilege`, what each role holds.
+5. Check it with `supabase db query --remote -f supabase/verify.sql`, from the root of the repo
+   (or paste the file whole in the SQL editor), as `postgres`. The result is one line per check,
+   `ok [migration] what`, and some `info` lines to read; the first check that fails ends the
+   script with an error, `FAILED [migration] what: expected <…>, found <…>`.
+    - It runs in one transaction that ends in `ROLLBACK` and creates nothing. To try the hooks and
+      the policies it inserts made-up rows (`allowed_users`, `auth.users`, `auth.identities`,
+      `contact_messages`), undone before the transaction ends: that is why `--read-only` does not
+      work with it.
+    - It checks the tables, columns, constraints, indexes, RLS and policies; what each role holds;
+      that the sign-up function takes a listed GitHub id and refuses the rest; that the token
+      function gives a listed user their role and refuses one who is not listed or has no GitHub
+      identity or two; and that only a token with `user_role` = `owner` reads `contact_messages`.
+    - It does not see the settings of Auth (that the hooks are enabled, the providers):
+      `supabase config diff` does.
+    - A new migration adds its checks to it in the same pull request:
+      `supabase/supabase.test.ts` fails when it does not name what the migration creates.
 
 Nothing else reaches the project: no command that writes to it runs outside this procedure.

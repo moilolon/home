@@ -87,7 +87,78 @@ describe('migrations', () => {
   });
 });
 
-// A static check of the text of config.toml; what the project does is proved by verify.sql.
+// A static check of the text of verify.sql. Whether the database passes it is only known by running
+// it against the project, as .claude/rules/supabase.md says.
+describe('verify.sql', () => {
+  const text = code(read(new URL('verify.sql', dir)));
+  const migrations = [...sql.values()].map(code).join('\n');
+  // Without the words inside quotes (names of privileges, messages), which run nothing
+  const statements = text.replace(/'(?:[^']|'')*'/g, "''");
+  const names = (pattern: RegExp) => [...migrations.matchAll(pattern)].map((match) => match[1]);
+
+  it('is one transaction that ends in rollback', () => {
+    const outside = statements.replace(/(\$\w*\$)[\s\S]*?\1/g, '$$$$');
+    assert.deepEqual(
+      outside.split(';').map((statement) => statement.trim().split(/\s+/)[0].toUpperCase()),
+      ['BEGIN', 'SET', 'DO', 'SELECT', 'ROLLBACK', ''],
+    );
+    assert.match(outside, /^\s*begin\s*;/i);
+    assert.match(outside, /;\s*rollback\s*;\s*$/i);
+    // Nor does the block end the transaction by itself
+    assert.equal(statements.match(/\b(?:commit|rollback|savepoint|prepare)\b/gi)!.length, 1);
+  });
+
+  it('writes nothing but the made-up rows, and undoes them inside the block too', () => {
+    assert.doesNotMatch(statements, /\b(?:create|alter|drop|grant|revoke|truncate|update|delete|merge|copy|comment|call|execute|lock|notify|refresh|reindex|vacuum)\b/i);
+    // What reaches outside the transaction, or is not undone with it
+    assert.doesNotMatch(text, /\b(?:dblink\w*|setval|nextval|pg_notify|lo_\w+|net\.http\w*|cron\.\w+)\b/i);
+    assert.deepEqual(
+      [...statements.matchAll(/\binsert\s+into\s+([\w.]+)/gi)].map((match) => match[1]).sort(),
+      ['auth.identities', 'auth.users', 'public.allowed_users', 'public.contact_messages'],
+    );
+    assert.equal(statements.match(/\binsert\b/gi)!.length, 4);
+    const raised = text.search(/raise\s+exception\s+using\s+errcode\s*=\s*'VR001'/i);
+    assert.ok(raised > text.toLowerCase().lastIndexOf('insert into'), 'the rows are undone after they are written');
+    assert.match(text.slice(raised), /exception\s+when\s+sqlstate\s+'VR001'\s+then/i);
+    // Every setting lasts as long as the transaction
+    assert.doesNotMatch(statements, /\bset\s+(?!local\b)/i);
+    for (const [call] of text.matchAll(/set_config\(.*\);/g)) assert.match(call, /, true\);$/);
+  });
+
+  it('names everything the migrations create, and has a check from each of them', () => {
+    const created = [
+      ...names(/create\s+(?:or\s+replace\s+)?function\s+(?:public\.)?(\w+)/gi),
+      ...names(/create\s+policy\s+(\w+)/gi),
+      ...names(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?(\w+)/gi),
+      ...names(/create\s+(?:unique\s+)?index\s+(?:if\s+not\s+exists\s+)?(\w+)/gi),
+      ...names(/add\s+column\s+(?:if\s+not\s+exists\s+)?(\w+)/gi),
+    ];
+    // Every CREATE must have been matched by a pattern above; the other name is the added column
+    assert.equal(created.length, migrations.match(/\bcreate\b|\badd\s+column\b/gi)!.length);
+    for (const name of created) {
+      assert.match(text, new RegExp(`\\b${name}\\b`), `verify.sql has no check of ${name}`);
+    }
+    for (const file of files) {
+      const number = file.slice(0, 3);
+      assert.match(text, new RegExp(`\\('(?:\\d{3}, )*${number}(?:, \\d{3})*',`), `verify.sql has no check from ${number}`);
+    }
+  });
+
+  it('expects the refusal the hooks give, which the callback of the login recognises', () => {
+    const [, message] = text.match(/'message'\s*,\s*'([^']*)'/)!;
+    assert.ok(migrations.includes(`'message', '${message}'`));
+    assert.equal(signInFailure({ message }), 'no-access');
+  });
+
+  it('holds no real id, name or email', () => {
+    const whole = read(new URL('verify.sql', dir));
+    const [, id, login] = migrations.match(/values\s*\(\s*(\d+)\s*,\s*'(\w+)'/i)!;
+    assert.ok(!whole.includes(id) && !whole.includes(login) && !whole.includes('@'));
+    for (const [digits] of whole.matchAll(/\d{6,}/g)) assert.match(digits, /^9{12}\d{6}$/);
+  });
+});
+
+// A static check of the text of config.toml; what the database does is proved by verify.sql.
 describe('config.toml', () => {
   const config = read(new URL('config.toml', dir));
   const declared = config.replace(/^\s*#.*$/gm, '');
