@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { signInFailure } from '../src/lib/sign-in-failure.ts';
 
 const dir = new URL('./', import.meta.url);
 const migrationsDir = new URL('migrations/', dir);
@@ -116,6 +117,28 @@ describe('config.toml', () => {
     assert.equal(hooks.length, 2);
     for (const [, name] of hooks) {
       assert.match(all, new RegExp(`function\\s+public\\.${name}\\(`, 'i'));
+    }
+  });
+
+  it('has hooks that refuse with a message the callback of the login recognises', () => {
+    // By name, so that a later migration that replaces a function is the one that counts
+    const bodies = new Map([...[...sql.values()].map(code).join('\n')
+      .matchAll(/create\s+(?:or\s+replace\s+)?function\s+public\.(\w+)[\s\S]*?(\$\w*\$)([\s\S]*?)\2/gi)]
+      .map(([, name, , body]) => [name, body]));
+    const hooks = [...declared.matchAll(/pg-functions:\/\/postgres\/public\/(\w+)/g)];
+    assert.equal(hooks.length, 2);
+    for (const [, name] of hooks) {
+      const body = bodies.get(name);
+      assert.ok(body, `the body of ${name} was not found`);
+      // The error it answers with, in SQL or in a JSON literal, or one it raises (RAISE alone too)
+      const refusals = body
+        .match(/'error'|"error"|\braise\b(?!\s+(?:debug|log|info|notice|warning)\b)/gi) ?? [];
+      const messages = [...body.matchAll(/'message'\s*,\s*'((?:[^']|'')*)'/g)];
+      assert.ok(refusals.length > 0, `${name} refuses nobody`);
+      assert.equal(messages.length, refusals.length, `a refusal of ${name} has no literal message`);
+      for (const [, message] of messages) {
+        assert.equal(signInFailure({ message }), 'no-access', `${name}: ${message}`);
+      }
     }
   });
 

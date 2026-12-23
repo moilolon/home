@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
-import { initScript, labelsScript } from './preferences.ts';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { choose, initScript, labelsScript, preferenceCookie } from './preferences.ts';
 import { LANGS, STRINGS } from './strings.ts';
 
 interface Page {
@@ -43,6 +43,98 @@ describe('initScript', () => {
       run({ cookie: 'moilolon-lang=de; moilolon-theme=blue', dark: true }),
       { lang: 'en', theme: 'dark' },
     );
+  });
+});
+
+// The other sites read these cookies: the exact text is the contract with them
+describe('preferenceCookie', () => {
+  it('is a cookie of the whole domain, on moilolon.com and under it', () => {
+    for (const host of ['moilolon.com', 'www.moilolon.com']) {
+      assert.equal(
+        preferenceCookie('theme', 'dark', host),
+        'moilolon-theme=dark; domain=.moilolon.com; path=/; max-age=31536000; samesite=lax; secure',
+      );
+      assert.equal(
+        preferenceCookie('lang', 'es', host),
+        'moilolon-lang=es; domain=.moilolon.com; path=/; max-age=31536000; samesite=lax; secure',
+      );
+    }
+  });
+
+  it('is none away from the domain', () => {
+    for (const host of ['localhost', 'home.vercel.app', 'evil-moilolon.com', 'moilolon.com.evil.com']) {
+      assert.equal(preferenceCookie('theme', 'dark', host), null, host);
+      assert.equal(preferenceCookie('lang', 'es', host), null, host);
+    }
+  });
+});
+
+describe('choose', () => {
+  const names = ['document', 'window', 'localStorage'] as const;
+  const before = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
+  const put = (name: string, value: unknown) =>
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+
+  let root: { lang: string; dataset: Record<string, string> };
+  let cookies: string[];
+  let stored: Record<string, string>;
+
+  beforeEach(() => {
+    root = { lang: 'en', dataset: { theme: 'light' } };
+    cookies = [];
+    stored = {};
+    put('document', {
+      documentElement: root,
+      set cookie(line: string) {
+        cookies.push(line);
+      },
+    });
+    put('localStorage', {
+      setItem: (key: string, value: string) => {
+        stored[key] = value;
+      },
+    });
+  });
+  afterEach(() => {
+    names.forEach((name, index) => {
+      const own = before[index];
+      if (own) Object.defineProperty(globalThis, name, own);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  });
+
+  // host carries the port, which is no part of the domain
+  const at = (hostname: string) => put('window', { location: { hostname, host: `${hostname}:3000` } });
+
+  it('puts the choice on the page and keeps it in the cookie and in the storage', () => {
+    at('moilolon.com');
+    choose('theme', 'dark');
+    choose('lang', 'es');
+    assert.deepEqual(root, { lang: 'es', dataset: { theme: 'dark' } });
+    assert.deepEqual(cookies, [
+      preferenceCookie('theme', 'dark', 'moilolon.com'),
+      preferenceCookie('lang', 'es', 'moilolon.com'),
+    ]);
+    assert.deepEqual(stored, { theme: 'dark', lang: 'es' });
+  });
+
+  it('writes no cookie away from the domain', () => {
+    at('localhost');
+    choose('theme', 'dark');
+    assert.deepEqual(cookies, []);
+    assert.deepEqual(stored, { theme: 'dark' });
+  });
+
+  it('still changes the page and the cookie when there is no storage', () => {
+    at('moilolon.com');
+    put('localStorage', {
+      setItem: () => {
+        throw new Error('blocked');
+      },
+    });
+    choose('lang', 'es');
+    assert.equal(root.lang, 'es');
+    assert.equal(cookies.length, 1);
   });
 });
 

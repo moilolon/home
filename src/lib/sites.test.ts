@@ -16,6 +16,14 @@ function declared(): unknown[] {
   return new Function(`return ${array[1]};`)();
 }
 
+describe('the sites of nav.js', () => {
+  // Without it a site has a card and no sign-in: /api/session refuses it and its next is dropped
+  it('are all addresses that @moilolon/auth allows: https and a host of its list', () => {
+    const refused = sites().map((site) => site.url).filter((url) => safeNext(url) === null);
+    assert.deepEqual(refused, [], 'allow these hosts in @moilolon/auth and take its release first');
+  });
+});
+
 // What /login does with the `next` of its address
 const back = (next?: string) => siteOf(safeNext(next));
 
