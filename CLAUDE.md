@@ -92,6 +92,16 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   answers 405), `/no-access` (static) and `/api/session` (who is signed in: name, avatar and
   role, or nobody; no cache, and CORS with credentials only for the exact origin of an allowed
   host). home has no private route.
+- `/api/session` says nobody (and removes `moilolon-session`, whether or not session cookies came)
+  only when it is sure: no session, one Supabase refused to renew, or a token that is not good
+  (forged, an `alg` that is not its key's, or `bad_jwt`, `session_expired`, `session_not_found` or
+  `user_not_found` from Supabase). `bad_jwt` counts although the refresh token may still be good (a
+  revoked signing key, or a token that expires while its renewal gets a 429): then the visitor
+  looks signed out until they sign in again, but a forged cookie does not keep the marker for ever.
+- Anything else (no answer, a 429, a 5xx, a refused publishable key, signing keys that cannot be
+  read) is a 503, and the sites keep what they knew. home changes no cookie in it, but it may carry
+  the session the package renewed before the failure: the old refresh token is spent. The package's
+  `getSession` gives `null` for both, so `src/lib/read-session.ts` reads the error itself.
 - The back link of `/login` names the site `next` belongs to and goes to its root (not the page,
   which may be private); `src/lib/sites.ts` reads the names from `SITES` in `public/nav.js`, so
   its entries keep their one-line form.
@@ -99,8 +109,8 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   `/login`, `/auth/*`, `/logout` and `/api/session`; its matcher is a literal.
 - Cookies of the login besides the session: `moilolon-session` (readable, no secret: what
   `nav.js` looks at before asking `/api/session`, set at sign-in, removed at sign-out and when
-  the session is gone) and `moilolon-next` (`httpOnly`, ten minutes: the `next` while the visitor
-  is at GitHub, so that the return URL carries no query). Both are removed as the package removes
+  there is nobody for sure) and `moilolon-next` (`httpOnly`, ten minutes: the `next` while the
+  visitor is at GitHub, so that the return URL carries no query). Both are removed as the package removes
   its own: with `AUTH_COOKIE_DOMAIN`, first the one of the host alone and then the one of the
   domain. A sign-in also removes a marker of the host alone before it writes its own.
 - The callback removes the PKCE verifier cookies however the sign-in ends, with the package's

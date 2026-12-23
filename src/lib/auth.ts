@@ -87,8 +87,8 @@ export function keepNext(response: NextResponse, next: string | null) {
 }
 
 /** `sb-<project ref>-auth-token`, whole or in chunks. */
-export function hasSessionCookie(request: NextRequest) {
-  return request.cookies.getAll().some(({ name, value }) =>
+export function holdsSession(cookies: { name: string; value: string }[]) {
+  return cookies.some(({ name, value }) =>
     value !== '' && /^sb-.+-auth-token(\.\d+)?$/.test(name));
 }
 

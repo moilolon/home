@@ -7,6 +7,7 @@ import { POST as signin } from '../app/auth/signin/route.ts';
 import * as logout from '../app/logout/route.ts';
 import { config } from '../proxy.ts';
 import { clearMarker, seeOther, setMarker, startMarker } from './auth.ts';
+import { UNKNOWN } from './read-session.ts';
 import { sessionResponse } from './session-response.ts';
 
 // Filler values: nothing here talks to a real project.
@@ -87,17 +88,19 @@ const verifiers = [
 ];
 
 const linesOf = (response: Response, name: string) =>
-  setCookies(response).filter((line) => line.startsWith(`${name}=`));
+  setCookies(response).filter((line) => line.replace(' =', '=').startsWith(`${name}=`));
 
 /**
  * The exact lines with which @moilolon/auth, and home for its own, removes a cookie. With
  * AUTH_COOKIE_DOMAIN there are two, in this order: the one of the host alone, from before the
- * domain was set, and the one of the domain. To the browser they are different cookies.
+ * domain was set, and the one of the domain. To the browser they are different cookies. The
+ * package writes a space after the name of the first, which browsers trim.
  */
 function removalLines(name: string, scoped: boolean, { path = '/', httpOnly = true } = {}) {
   const line = (domain: string) =>
     `${name}=; Path=${path}; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; ${domain}Secure; ${httpOnly ? 'HttpOnly; ' : ''}SameSite=lax`;
-  return scoped ? [line(''), line('Domain=.moilolon.com; ')] : [line('')];
+  const own = name.startsWith('sb-') ? line('').replace('=', ' =') : line('');
+  return scoped ? [own, line('Domain=.moilolon.com; ')] : [line('')];
 }
 
 const markerRemoval = (scoped: boolean) =>
@@ -127,7 +130,7 @@ function afterLines(jar: Set<string>, lines: string[]) {
     const [pair, ...attributes] = line.split('; ');
     const of = (key: string) =>
       attributes.find((each) => each.startsWith(`${key}=`))?.slice(key.length + 1);
-    const cookie = [pair.split('=')[0], of('Domain') ?? 'host', of('Path')].join('|');
+    const cookie = [pair.split('=')[0].trim(), of('Domain') ?? 'host', of('Path')].join('|');
     if (of('Max-Age') === '0') left.delete(cookie);
     else left.add(cookie);
   }
@@ -149,7 +152,7 @@ function eachCookieDomain(name: string, run: (scoped: boolean) => Promise<void>)
 }
 
 describe('/api/session', () => {
-  const ask = (origin?: string, found: typeof owner | null = owner) =>
+  const ask = (origin?: string, found: typeof owner | null | typeof UNKNOWN = owner) =>
     sessionResponse(request('/api/session', { headers: origin ? { origin } : {} }), found);
 
   it('answers a listed origin with credentials, without cache', () => {
@@ -158,11 +161,13 @@ describe('/api/session', () => {
       'https://dashboard.moilolon.com',
       'https://portfolio.moilolon.com',
     ]) {
-      const response = ask(origin);
-      assert.equal(response.headers.get('access-control-allow-origin'), origin);
-      assert.equal(response.headers.get('access-control-allow-credentials'), 'true');
-      assert.equal(response.headers.get('cache-control'), 'no-store');
-      assert.equal(response.headers.get('vary'), 'Origin');
+      for (const found of [owner, null, UNKNOWN] as const) {
+        const response = ask(origin, found);
+        assert.equal(response.headers.get('access-control-allow-origin'), origin);
+        assert.equal(response.headers.get('access-control-allow-credentials'), 'true');
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+        assert.equal(response.headers.get('vary'), 'Origin');
+      }
     }
   });
 
@@ -176,10 +181,12 @@ describe('/api/session', () => {
       'https://moilolon.com:444',
       'null',
     ]) {
-      const response = ask(origin);
-      assert.equal(response.headers.get('access-control-allow-origin'), null, origin);
-      assert.equal(response.headers.get('access-control-allow-credentials'), null, origin);
-      assert.equal(response.headers.get('vary'), 'Origin');
+      for (const found of [owner, UNKNOWN] as const) {
+        const response = ask(origin, found);
+        assert.equal(response.headers.get('access-control-allow-origin'), null, origin);
+        assert.equal(response.headers.get('access-control-allow-credentials'), null, origin);
+        assert.equal(response.headers.get('vary'), 'Origin');
+      }
     }
   });
 
@@ -194,15 +201,19 @@ describe('/api/session', () => {
     assert.deepEqual(await ask(undefined, null).json(), { user: null });
   });
 
-  eachCookieDomain('removes the marker when the session is gone, not when it is still there', async (scoped) => {
-    const gone = sessionResponse(
-      request('/api/session', { cookies: { 'moilolon-session': '1' } }),
-      null,
-    );
-    assert.deepEqual(setCookies(gone), markerRemoval(scoped));
-    // After a 429 the token cannot be verified but the cookie stays
-    const kept = sessionResponse(request('/api/session', { cookies: signedIn() }), null);
-    assert.deepEqual(setCookies(kept), []);
+  eachCookieDomain('removes the marker when there is nobody, with session cookies or not', async (scoped) => {
+    for (const cookies of [{ 'moilolon-session': '1' }, signedIn()]) {
+      const gone = sessionResponse(request('/api/session', { cookies }), null);
+      assert.equal(gone.status, 200);
+      assert.deepEqual(setCookies(gone), markerRemoval(scoped));
+    }
+  });
+
+  eachCookieDomain('answers 503 and changes no cookie when it could not find out', async () => {
+    const response = sessionResponse(request('/api/session', { cookies: signedIn() }), UNKNOWN);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: 'unavailable' });
+    assert.deepEqual(setCookies(response), []);
   });
 
   eachCookieDomain(
