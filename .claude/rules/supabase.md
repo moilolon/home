@@ -138,10 +138,11 @@ they would show; they say so before anything runs, and see what it does not.
    UNION ALL SELECT p.proname, p.proowner::regrole::text, p.proacl::text FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('before_user_created_hook', 'custom_access_token_hook');
    ```
 6. `SECURITY DEFINER` functions `anon` may execute, in any schema, and triggers. Expected: no row.
-   The script does not see a function outside `public`, and only names a trigger: read what appears.
+   Functions that return a trigger are left out: nobody can call them. The script does not
+   see a function outside `public`, and only names a trigger: read what appears.
    ```sql
    SELECT 'function' AS kind, p.oid::regprocedure::text AS name, p.prosecdef::text AS detail FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-   WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND has_schema_privilege('anon', n.oid, 'USAGE') AND has_function_privilege('anon', p.oid, 'EXECUTE')
+   WHERE p.prosecdef AND p.prorettype NOT IN ('trigger'::regtype, 'event_trigger'::regtype) AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND has_schema_privilege('anon', n.oid, 'USAGE') AND has_function_privilege('anon', p.oid, 'EXECUTE')
    AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
    UNION ALL SELECT 'trigger', t.tgrelid::regclass::text, t.tgname::text FROM pg_trigger t WHERE NOT t.tgisinternal AND t.tgrelid IN ('public.contact_messages'::regclass, 'public.allowed_users'::regclass);
    ```
@@ -151,12 +152,13 @@ they would show; they say so before anything runs, and see what it does not.
 All of this, and not only that there is no error:
 
 - Lines came back, and none starts with `FAILED`. An empty result is not a pass.
-- The last line is `info 54 checks passed, 6 skipped` when check 3 gave true twice. With no message
-  it is 49 and 11, and with no message and no owner signed in, 47 and 13: partial passes, where the
-  policy or the token hook is compared by its text only. Any other count is not a pass.
-- The six skipped are: a new message is pending with no attempts, and the token hook with a user
-  who is not listed, two GitHub identities, another provider, an id that is not a number and an id
-  too long.
+- The last line is `info 54 checks passed, 6 skipped` when check 3 gave true twice. The other right
+  results are partial, with the policy or the token hook compared by its text only: with messages
+  and no owner signed in, 52 and 8; with the owner signed in and no message, 49 and 11; with
+  neither, 47 and 13. Any other count is not a pass.
+- The six skipped of the first are: a new message is pending with no attempts, and the token hook
+  with a user who is not listed, two GitHub identities, another provider, an id that is not a
+  number and an id too long.
 - `info the hooks run as supabase_auth_admin`, or `as postgres`; no other role.
 - `info triggers on contact_messages and allowed_users: none`, and the comments, `yes`.
 
