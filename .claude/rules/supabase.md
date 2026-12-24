@@ -83,25 +83,83 @@ first what is about to change:
    (or paste the file whole in the SQL editor), as `postgres`. The result is one line per check,
    `ok [migration] what`, `skipped [migration] what: why` for a case this run could not prove, and
    some `info` lines to read; the first check that fails ends the script with an error,
-   `FAILED [migration] what: expected <…>, found <…>`.
+   `FAILED [migration] what: expected <…>`. First make the checks of *Before running `verify.sql`*.
     - It writes nothing, not even rows it would undo: it is one `BEGIN READ ONLY` transaction that
       ends in `ROLLBACK`. `--read-only` refuses it all the same, because that flag only takes
       files made of plain `SELECT`s. Without it the CLI asks to confirm, and with no terminal it
       stops unless `--yes` is given. Only the linked project works: `--remote=<postgres url>` does
-      not take several statements.
+      not take several statements. Run the file whole, never a selection of it.
     - It checks the tables, columns, constraints, indexes, RLS and policies; what each role holds;
-      that `allowed_users` holds the owner of the migration and nobody else;
-      that the sign-up function takes a listed GitHub id and refuses the rest; that the token
-      function gives a listed user their role and refuses the rest; that the code of both is that
-      of the migration; and that only a token with `user_role` = `owner` reads `contact_messages`.
-    - The cases that need a row use what the database has, and never print it. With no message, no
-      user with a GitHub identity or none with two, those cases are skipped: the code of the hooks
-      and the expression of the policy are still compared with the migrations.
+      that `allowed_users` holds the owner of the migration and nobody else; that the code of both
+      hooks is that of the migration; that the sign-up function takes a listed GitHub id and
+      refuses the rest; that the token function gives a listed user their role and refuses the
+      rest; and that only a token with `user_role` = `owner` reads `contact_messages`.
+    - The cases that need a row use what the database has, and never print it. A failure does not
+      show the definition it found either, which could hold a value: read it with a query.
+    - With no message, no user with a GitHub identity or none with two, those cases are skipped: the
+      code of the hooks and the expression of the policy are still compared with the migrations.
     - It does not see the settings of Auth (that the hooks are enabled, the providers):
       `supabase config diff` does.
     - A new migration adds its checks to it in the same pull request:
       `supabase/supabase.test.ts` fails when it does not name what the migration creates, or when
       it does not have the hash of what the migration changes (the code of a hook, the comments,
       the owner).
+
+### Before running `verify.sql`
+
+Each with `supabase db query --remote --read-only "<sql>"`. The script itself stops at most of what
+they would show; they say so before anything runs, and see what it does not.
+
+1. The code of the hooks. Expected: one row each, with the two hashes written in `verify.sql`. If
+   one differs, find out why before running it.
+   ```sql
+   SELECT p.proname, encode(sha256(convert_to(replace(p.prosrc, chr(13), ''), 'UTF8')), 'hex') AS code FROM pg_proc p
+   WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('before_user_created_hook', 'custom_access_token_hook');
+   ```
+2. What `auth.jwt()` does. Expected: it only reads `request.jwt.claim` and `request.jwt.claims`.
+   ```sql
+   SELECT p.prosrc FROM pg_proc p WHERE p.oid = 'auth.jwt()'::regprocedure;
+   ```
+3. Which cases can be proved. Expected: both true; the count of a pass depends on it.
+   ```sql
+   SELECT EXISTS (SELECT 1 FROM public.contact_messages) AS has_messages,
+   EXISTS (SELECT 1 FROM auth.identities i JOIN public.allowed_users u ON u.github_id::text = i.provider_id WHERE i.provider = 'github') AS owner_has_signed_in;
+   ```
+4. The roles. Expected: `anon` and `authenticated` false in both columns; `postgres` not a
+   superuser, and `rolbypassrls` true.
+   ```sql
+   SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname IN ('anon', 'authenticated', 'postgres') ORDER BY 1;
+   ```
+5. Owners and grants. Expected: `postgres` owns the four. In `acl`, besides `postgres` and
+   `service_role`: `authenticated=r` on `contact_messages`, `supabase_auth_admin=r` on
+   `allowed_users` and `supabase_auth_admin=X` on the hooks. Anything else stops the script.
+   ```sql
+   SELECT c.relname AS name, c.relowner::regrole::text AS owner, c.relacl::text AS acl FROM pg_class c WHERE c.oid IN ('public.contact_messages'::regclass, 'public.allowed_users'::regclass)
+   UNION ALL SELECT p.proname, p.proowner::regrole::text, p.proacl::text FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('before_user_created_hook', 'custom_access_token_hook');
+   ```
+6. `SECURITY DEFINER` functions `anon` may execute, in any schema, and triggers. Expected: no row.
+   The script does not see a function outside `public`, and only names a trigger: read what appears.
+   ```sql
+   SELECT 'function' AS kind, p.oid::regprocedure::text AS name, p.prosecdef::text AS detail FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND has_schema_privilege('anon', n.oid, 'USAGE') AND has_function_privilege('anon', p.oid, 'EXECUTE')
+   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+   UNION ALL SELECT 'trigger', t.tgrelid::regclass::text, t.tgname::text FROM pg_trigger t WHERE NOT t.tgisinternal AND t.tgrelid IN ('public.contact_messages'::regclass, 'public.allowed_users'::regclass);
+   ```
+
+### What a pass looks like
+
+All of this, and not only that there is no error:
+
+- Lines came back, and none starts with `FAILED`. An empty result is not a pass.
+- The last line is `info 54 checks passed, 6 skipped` when check 3 gave true twice. With no message
+  it is 49 and 11, and with no message and no owner signed in, 47 and 13: partial passes, where the
+  policy or the token hook is compared by its text only. Any other count is not a pass.
+- The six skipped are: a new message is pending with no attempts, and the token hook with a user
+  who is not listed, two GitHub identities, another provider, an id that is not a number and an id
+  too long.
+- `info the hooks run as supabase_auth_admin`, or `as postgres`; no other role.
+- `info triggers on contact_messages and allowed_users: none`, and the comments, `yes`.
+
+A migration that adds or removes a check changes these counts here too.
 
 Nothing else reaches the project: no command that writes to it runs outside this procedure.

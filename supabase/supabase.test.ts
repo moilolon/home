@@ -104,25 +104,25 @@ describe('verify.sql', () => {
     const outside = statements.replace(/(\$\w*\$)[\s\S]*?\1/g, '$$$$');
     assert.deepEqual(
       outside.split(';').map((statement) => statement.trim().split(/\s+/)[0].toUpperCase()),
-      ['BEGIN', 'SET', 'SET', 'SET', 'DO', 'SELECT', 'ROLLBACK', ''],
+      ['BEGIN', 'SET', 'SET', 'SET', 'SET', 'DO', 'SELECT', 'ROLLBACK', ''],
     );
     assert.match(outside, /^\s*begin\s+read\s+only\s*;/i);
     assert.match(outside, /;\s*rollback\s*;\s*$/i);
-    // SELECT INTO creates a table there; in the block it fills a variable
-    assert.doesNotMatch(outside, /\binto\b/i);
     // Nor does the block end the transaction by itself
     assert.equal(statements.match(/\b(?:commit|rollback|savepoint|prepare)\b/gi)!.length, 1);
   });
 
   it('writes nothing, not even what it would undo', () => {
     assert.doesNotMatch(statements, /\b(?:insert|update|delete|merge|truncate|copy|create|alter|drop|grant|revoke|comment|call|execute|lock|notify|refresh|reindex|vacuum)\b/i);
-    // Functions that write, or that reach outside the transaction
-    assert.doesNotMatch(text, /\b(?:dblink\w*|setval|nextval|pg_notify|pg_logical_\w+|pg_(?:terminate|cancel)_backend|pg_(?:try_)?advisory_\w+|lo_\w+|net\.http\w*|cron\.\w+)\b/i);
-    // The search_path is empty: what has no schema is Postgres's own. With one, only the hooks
-    // are called, and those only read
+    // In the block SELECT INTO fills a variable, but a selection run alone would create a table
+    assert.doesNotMatch(statements, /\binto\b/i);
+    // Functions that write, that run SQL from a text, or that reach outside the transaction
+    assert.doesNotMatch(text, /\b(?:dblink\w*|setval|nextval|pg_notify|pg_logical_\w+|pg_(?:terminate|cancel)_backend|pg_(?:try_)?advisory_\w+|lo_\w+|\w+_to_xml\w*|ts_stat|net\.http\w*|cron\.\w+)\b/i);
+    // The search_path is empty: what has no schema is Postgres's own. With one, only the hooks,
+    // which only read, and auth.jwt() are called
     assert.match(statements, /^set\s+local\s+search_path\s*=\s*;/im);
     const called = [...statements.matchAll(/([\w\x22]+\s*\.\s*[\w\x22]+)\s*\(/g)].map((match) => match[1]);
-    assert.deepEqual([...new Set(called)].sort(), [...bodies.keys()].map((name) => `public.${name}`).sort());
+    assert.deepEqual([...new Set(called)].sort(), ['auth.jwt', ...[...bodies.keys()].map((name) => `public.${name}`)].sort());
     for (const [name, body] of bodies) {
       assert.doesNotMatch(body, /\b(?:insert|update|delete|merge|truncate|execute|perform|create|alter|drop)\b/i, `${name} must only read`);
     }
@@ -131,6 +131,37 @@ describe('verify.sql', () => {
     assert.doesNotMatch(statements, /\bread\s+write\b/i);
     assert.doesNotMatch(text, /transaction_read_only/i);
     for (const [call] of text.matchAll(/set_config\(.*\);/g)) assert.match(call, /, true\);$/);
+  });
+
+  it('prints nothing the database holds', () => {
+    const real = /\b(?:answer|event|listed|unlisted|user_\w+|messages\w*|visible|claims|sqlerrm|message_text|pg_exception_\w+)\b/i;
+    // Only words reach `seen`: what is compared is left out, what it is given stays
+    const given = [...statements.matchAll(/\bseen\s*:=([^;]*);/gi)].map((match) => match[1]);
+    const said = [...statements.matchAll(/\breport\s*:=([^;]*);/gi)].map((match) => match[1]);
+    const raised = [...statements.matchAll(/\braise\b([^;]*);/gi)].map((match) => match[1]);
+    assert.ok(given.length > 0 && said.length > 0 && raised.length > 0);
+    for (const value of given) assert.doesNotMatch(value.replace(/\bwhen\b[\s\S]*?\bthen\b/gi, ''), real);
+    for (const value of said) assert.doesNotMatch(value, real);
+    // The claims of a failure are written in the script
+    for (const value of raised) assert.doesNotMatch(value.replace('chk.claims', ''), real);
+    assert.match(statements, /^set\s+local\s+client_min_messages\s*=/im);
+
+    // OTHERS alone does not catch an ASSERT that fails nor a cancelled query
+    const others = statements.match(/\bwhen\s+others\b[^;]*?\bthen\b/gi)!;
+    assert.ok(others.length > 0);
+    for (const handler of others) assert.match(handler, /^when others or assert_failure or query_canceled then$/i);
+
+    // A definition may hold a value: the first failure, that of the definitions, shows only what
+    // it expected, and no other reads one
+    const first = text.search(/\braise\s+exception\b/i);
+    assert.doesNotMatch(text.slice(first, text.indexOf(';', first)), /found/i);
+    assert.doesNotMatch(text.slice(first), /\bpg_get_(?!userbyid\b)\w+|\bproconfig\b/i);
+
+    // A hook is called only once its code is known to be that of the migration
+    const compared = text.indexOf('has the code of the migration');
+    const call = Math.min(...[...bodies.keys()].map((name) => text.indexOf(`public.${name}(chk`)));
+    assert.ok(first < compared && compared < call);
+    assert.match(text.slice(compared, call), /\braise\s+exception\b/i);
   });
 
   it('knows the code of each hook, as its last migration leaves it', () => {

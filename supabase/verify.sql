@@ -6,11 +6,15 @@
 -- only read) and changes its role and settings until the transaction ends.
 --
 -- The cases that need a row use what the database already has, found when it runs. Nothing of it
--- is printed: an answer is described in words, and an error of a hook or a policy by its code.
+-- is printed: an answer is described in words, an error of a hook or a policy by its code, and a
+-- definition that differs is not shown, because it could hold an id or an email.
+--
+-- Run it whole. No statement in it writes when it is run alone either: that is why the block
+-- assigns its variables and has no SELECT INTO, which outside a block creates a table.
 --
 -- The result is one line per check, with the migration it comes from ("rule" is the rule file
--- alone). The first check that fails raises an exception that says what it expected and what it
--- found, and nothing after it runs. A line with "skipped" is a case this run could not prove, and
+-- alone). The first check that fails raises an exception that says what it expected, and nothing
+-- after it runs. A line with "skipped" is a case this run could not prove, and
 -- why; one with "info" is a fact to read. The last line counts them.
 --
 -- A new migration needs its checks here: supabase/supabase.test.ts looks for them.
@@ -22,6 +26,8 @@ SET LOCAL search_path = '';
 -- It gives up instead of waiting behind a change of the schema.
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
+-- What a function says with RAISE NOTICE or WARNING does not reach the output.
+SET LOCAL client_min_messages = 'error';
 
 DO $verify$
 DECLARE
@@ -36,7 +42,7 @@ DECLARE
     'http_code', 403, 'message', 'This account is not on the list.'));
   github CONSTANT JSONB := '{"provider": "github"}';
 
-  -- Read from the database in section 3, and never printed. NULL when there is none.
+  -- Read from the database in section 4, and never printed. NULL when there is none.
   listed TEXT;
   unlisted TEXT;
   user_listed UUID;
@@ -47,11 +53,13 @@ DECLARE
   user_bad_id UUID;
   user_long_id UUID;
   messages BIGINT;
+  messages_after BIGINT;
+  visible BIGINT;
 
   answer JSONB;
   no_hooks TEXT;
 BEGIN
-  -- 1. Tables, columns, constraints, indexes and policies.
+  -- 1. Tables, columns, constraints, indexes, policies and functions.
   FOR chk IN
     SELECT * FROM (VALUES
       ('001', 'contact_messages is a table with row-level security on', 'r, logged, rls on',
@@ -62,11 +70,6 @@ BEGIN
         (SELECT format('%s, %s, rls %s%s', c.relkind, CASE c.relpersistence WHEN 'p' THEN 'logged' ELSE 'unlogged' END,
            CASE WHEN c.relrowsecurity THEN 'on' ELSE 'off' END, CASE WHEN c.relforcerowsecurity THEN ' and forced' END)
          FROM pg_class c WHERE c.oid = to_regclass('public.allowed_users'))),
-      ('rule', 'every table of public has row-level security on', 'none without it',
-        (SELECT coalesce(string_agg(c.relname, ', ' ORDER BY c.relname), 'none without it')
-         FROM pg_class c
-         WHERE c.relnamespace = to_regnamespace('public') AND c.relkind IN ('r', 'p')
-           AND NOT c.relrowsecurity)),
 
       ('001, 002', 'contact_messages has its columns, types and defaults',
         'id uuid not null default uuid_generate_v4(); name text not null; email text not null; '
@@ -157,7 +160,7 @@ BEGIN
     ) AS c(source, name, expected, found)
   LOOP
     IF chk.found IS DISTINCT FROM chk.expected THEN
-      RAISE EXCEPTION 'FAILED [%] %: expected <%>, found <%>', chk.source, chk.name, chk.expected, chk.found;
+      RAISE EXCEPTION 'FAILED [%] %: expected <%>, and what the database has is another', chk.source, chk.name, chk.expected;
     END IF;
     report := report || format('ok [%s] %s', chk.source, chk.name);
   END LOOP;
@@ -181,6 +184,14 @@ BEGIN
     ) AS e(source, name, role, relation, expected)
     UNION ALL
     SELECT * FROM (VALUES
+      ('rule', 'every table of public has row-level security on', 'none without it',
+        (SELECT coalesce(string_agg(c.relname, ', ' ORDER BY c.relname), 'none without it')
+         FROM pg_class c
+         WHERE c.relnamespace = to_regnamespace('public') AND c.relkind IN ('r', 'p')
+           AND NOT c.relrowsecurity)),
+      ('rule', 'anon and authenticated are neither superusers nor free of row-level security', 'neither',
+        (SELECT coalesce(string_agg(r.rolname, ', ' ORDER BY r.rolname), 'neither') FROM pg_roles r
+         WHERE r.rolname IN ('anon', 'authenticated') AND (r.rolsuper OR r.rolbypassrls))),
       ('001', 'service_role reads and writes contact_messages', 'true',
         (SELECT bool_and(has_table_privilege('service_role', 'public.contact_messages', p))::TEXT
          FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) p)),
@@ -262,40 +273,67 @@ BEGIN
     SELECT string_agg(f, ', ') FROM unnest(ARRAY['before_user_created_hook', 'custom_access_token_hook']) f
     WHERE has_function_privilege('service_role', format('public.%I(jsonb)', f), 'EXECUTE')), 'neither hook'));
 
-  -- 3. Behaviour, with what the database has.
-  SELECT min(u.github_id)::TEXT INTO listed
-  FROM public.allowed_users u WHERE u.github_id BETWEEN 0 AND 999999999999999999;
-  -- An id of 18 digits, the most the hooks take and far longer than the real ones, not on the list
-  SELECT min(n)::TEXT INTO unlisted
-  FROM generate_series(999999999999999000, 999999999999999999) n
-  WHERE NOT EXISTS (SELECT 1 FROM public.allowed_users u WHERE u.github_id = n);
+  -- 3. The code of the hooks is that of the migration. This goes before any call of them: another
+  -- code could write the event it is given, which has a real id, in its error. The cases skipped
+  -- below rest on this too.
+  FOR chk IN
+    SELECT e.source, e.hook || ' has the code of the migration' AS name, e.expected,
+      (SELECT encode(sha256(convert_to(replace(p.prosrc, E'\r', ''), 'UTF8')), 'hex') FROM pg_proc p
+       WHERE p.pronamespace = to_regnamespace('public') AND p.proname = e.hook) AS found
+    FROM (VALUES
+      ('003', 'before_user_created_hook', '0d3cca7a97f80d2f3a5bd157280ec51dad557f6febbb1f2d661172f93be8b21b'),
+      ('003', 'custom_access_token_hook', '8d806aec88e8504a61e4d7f4477a823618c34893cf46cf6da6b5a1794e39ab90')
+    ) AS e(source, hook, expected)
+  LOOP
+    IF chk.found IS DISTINCT FROM chk.expected THEN
+      RAISE EXCEPTION 'FAILED [%] %: expected sha256 <%>, found <%>', chk.source, chk.name, chk.expected, chk.found;
+    END IF;
+    report := report || format('ok [%s] %s', chk.source, chk.name);
+  END LOOP;
 
-  -- One user per case of the token hook: how many GitHub identities each has, and which
-  WITH users AS (
-    SELECT i.user_id,
-      count(*) FILTER (WHERE i.provider = 'github') AS github_identities,
-      min(i.provider_id) FILTER (WHERE i.provider = 'github') AS github_id,
-      bool_or(i.provider <> 'github' AND EXISTS (
-        SELECT 1 FROM public.allowed_users u WHERE u.github_id::TEXT = i.provider_id)) AS listed_elsewhere
-    FROM auth.identities i GROUP BY i.user_id
-  ), cases AS (
-    SELECT users.*, u.role, users.github_id ~ '^[0-9]{1,18}$' AS good_id
-    FROM users LEFT JOIN public.allowed_users u ON u.github_id::TEXT = users.github_id
-  )
-  SELECT
-    (array_agg(c.user_id ORDER BY c.user_id) FILTER (WHERE c.github_identities = 1 AND c.role IS NOT NULL))[1],
-    (array_agg(c.role ORDER BY c.user_id) FILTER (WHERE c.github_identities = 1 AND c.role IS NOT NULL))[1],
-    (array_agg(c.user_id) FILTER (WHERE c.github_identities = 1 AND c.role IS NULL AND c.good_id))[1],
-    (array_agg(c.user_id) FILTER (WHERE c.github_identities > 1 AND c.role IS NOT NULL))[1],
-    (array_agg(c.user_id) FILTER (WHERE c.github_identities = 0 AND c.listed_elsewhere))[1],
-    (array_agg(c.user_id) FILTER (WHERE c.github_identities = 1 AND c.github_id !~ '^[0-9]+$'))[1],
-    (array_agg(c.user_id) FILTER (WHERE c.github_identities = 1 AND c.github_id ~ '^[0-9]{20,}$'))[1]
-  INTO user_listed, user_role, user_unlisted, user_with_two, user_not_github, user_bad_id, user_long_id
-  FROM cases c;
+  -- 4. Behaviour, with what the database has.
+  listed := (SELECT min(u.github_id)::TEXT
+    FROM public.allowed_users u WHERE u.github_id BETWEEN 0 AND 999999999999999999);
+  -- An id of 18 digits, the most the hooks take and far longer than the real ones, not on the list
+  unlisted := (SELECT min(n)::TEXT
+    FROM generate_series(999999999999999000, 999999999999999999) n
+    WHERE NOT EXISTS (SELECT 1 FROM public.allowed_users u WHERE u.github_id = n));
+
+  -- One user per case of the token hook: how many GitHub identities each has, and which. One row.
+  FOR chk IN
+    WITH users AS (
+      SELECT i.user_id,
+        count(*) FILTER (WHERE i.provider = 'github') AS github_identities,
+        min(i.provider_id) FILTER (WHERE i.provider = 'github') AS github_id,
+        bool_or(i.provider <> 'github' AND EXISTS (
+          SELECT 1 FROM public.allowed_users u WHERE u.github_id::TEXT = i.provider_id)) AS listed_elsewhere
+      FROM auth.identities i GROUP BY i.user_id
+    ), cases AS (
+      SELECT users.*, u.role, users.github_id ~ '^[0-9]{1,18}$' AS good_id
+      FROM users LEFT JOIN public.allowed_users u ON u.github_id::TEXT = users.github_id
+    )
+    SELECT
+      (array_agg(c.user_id ORDER BY c.user_id) FILTER (WHERE c.github_identities = 1 AND c.role IS NOT NULL))[1] AS listed,
+      (array_agg(c.role ORDER BY c.user_id) FILTER (WHERE c.github_identities = 1 AND c.role IS NOT NULL))[1] AS listed_role,
+      (array_agg(c.user_id) FILTER (WHERE c.github_identities = 1 AND c.role IS NULL AND c.good_id))[1] AS unlisted,
+      (array_agg(c.user_id) FILTER (WHERE c.github_identities > 1 AND c.role IS NOT NULL))[1] AS with_two,
+      (array_agg(c.user_id) FILTER (WHERE c.github_identities = 0 AND c.listed_elsewhere))[1] AS not_github,
+      (array_agg(c.user_id) FILTER (WHERE c.github_identities = 1 AND c.github_id !~ '^[0-9]+$'))[1] AS bad_id,
+      (array_agg(c.user_id) FILTER (WHERE c.github_identities = 1 AND c.github_id ~ '^[0-9]{20,}$'))[1] AS long_id
+    FROM cases c
+  LOOP
+    user_listed := chk.listed;
+    user_role := chk.listed_role;
+    user_unlisted := chk.unlisted;
+    user_with_two := chk.with_two;
+    user_not_github := chk.not_github;
+    user_bad_id := chk.bad_id;
+    user_long_id := chk.long_id;
+  END LOOP;
 
   -- As this role sees them, which must be all of them: not if RLS applies to it
   IF NOT row_security_active('public.contact_messages') THEN
-    SELECT count(*) INTO messages FROM public.contact_messages;
+    messages := (SELECT count(*) FROM public.contact_messages);
   END IF;
 
   -- The hooks run as the role Supabase Auth calls them with, where this one may become it. Some
@@ -388,8 +426,8 @@ BEGIN
         WHEN answer = chk.event || jsonb_build_object('claims', chk.event->'claims' || jsonb_build_object('user_role', user_role))
           THEN 'the role added'
         ELSE 'another answer' END;
-    EXCEPTION WHEN OTHERS THEN
-      -- Its message could quote the id
+    EXCEPTION WHEN OTHERS OR ASSERT_FAILURE OR QUERY_CANCELED THEN
+      -- Its message could quote the id. OTHERS alone leaves those two out
       seen := 'error ' || SQLSTATE;
     END;
     IF seen IS DISTINCT FROM chk.expected THEN
@@ -398,22 +436,6 @@ BEGIN
     report := report || format('ok [%s] %s %s', chk.source, chk.hook, chk.name);
   END LOOP;
   PERFORM set_config('role', me, true);
-
-  -- The cases skipped above rest on this: the code of the hooks is that of the migration.
-  FOR chk IN
-    SELECT e.source, e.hook || ' has the code of the migration' AS name, e.expected,
-      (SELECT encode(sha256(convert_to(replace(p.prosrc, E'\r', ''), 'UTF8')), 'hex') FROM pg_proc p
-       WHERE p.pronamespace = to_regnamespace('public') AND p.proname = e.hook) AS found
-    FROM (VALUES
-      ('003', 'before_user_created_hook', '0d3cca7a97f80d2f3a5bd157280ec51dad557f6febbb1f2d661172f93be8b21b'),
-      ('003', 'custom_access_token_hook', '8d806aec88e8504a61e4d7f4477a823618c34893cf46cf6da6b5a1794e39ab90')
-    ) AS e(source, hook, expected)
-  LOOP
-    IF chk.found IS DISTINCT FROM chk.expected THEN
-      RAISE EXCEPTION 'FAILED [%] %: expected sha256 <%>, found <%>', chk.source, chk.name, chk.expected, chk.found;
-    END IF;
-    report := report || format('ok [%s] %s', chk.source, chk.name);
-  END LOOP;
 
   -- A new message would need a write. Its defaults are checked above, but a trigger could change it.
   report := report || 'skipped [001, 002] a new message is pending with no attempts: it needs a write'::TEXT;
@@ -434,6 +456,41 @@ BEGIN
   -- Who reads the messages, with the claims PostgREST would set for each request, against what this
   -- role counts. With no message, reading all and reading none are the same: only anon is proved.
   PERFORM set_config('request.jwt.claim', '', true);
+
+  -- First, what the policy reads from each token. It needs no message.
+  seen := NULL;
+  BEGIN
+    SET LOCAL ROLE authenticated;
+  EXCEPTION WHEN insufficient_privilege THEN
+    seen := format('%s may not become authenticated', me);
+  END;
+  IF seen IS NOT NULL THEN
+    report := report || format('skipped [004] auth.jwt() takes user_role from the token and from nowhere else: %s', seen);
+  ELSE
+    FOR chk IN
+      SELECT * FROM (VALUES
+        ('{"user_role": "owner"}', 'owner'),
+        ('{"user_role": "not owner"}', 'another'),
+        ('{"role": "authenticated"}', 'none'),
+        ('{"user_metadata": {"user_role": "owner"}, "app_metadata": {"user_role": "owner"}}', 'none'),
+        ('', 'none')
+      ) AS c(claims, expected)
+    LOOP
+      PERFORM set_config('request.jwt.claims', chk.claims, true);
+      BEGIN
+        seen := CASE WHEN auth.jwt() ->> 'user_role' = 'owner' THEN 'owner'
+          WHEN auth.jwt() ->> 'user_role' IS NULL THEN 'none' ELSE 'another' END;
+      EXCEPTION WHEN OTHERS OR ASSERT_FAILURE OR QUERY_CANCELED THEN
+        seen := 'error ' || SQLSTATE;
+      END;
+      IF seen IS DISTINCT FROM chk.expected THEN
+        RAISE EXCEPTION 'FAILED [004] auth.jwt() takes user_role from the token and from nowhere else: with <%> expected <%>, found <%>', chk.claims, chk.expected, seen;
+      END IF;
+    END LOOP;
+    PERFORM set_config('role', me, true);
+    report := report || 'ok [004] auth.jwt() takes user_role from the token and from nowhere else'::TEXT;
+  END IF;
+
   FOR chk IN
     SELECT * FROM (VALUES
       ('004', 'a token with user_role owner reads every message', 'authenticated', '{"user_role": "owner"}', 'all'),
@@ -461,13 +518,19 @@ BEGIN
     END IF;
     PERFORM set_config('request.jwt.claims', chk.claims, true);
     BEGIN
-      SELECT CASE count(*) WHEN 0 THEN 'none' WHEN messages THEN 'all' ELSE 'some' END
-        INTO seen FROM public.contact_messages;
+      visible := (SELECT count(*) FROM public.contact_messages);
     EXCEPTION
       WHEN insufficient_privilege THEN seen := 'denied';
-      WHEN OTHERS THEN seen := 'error ' || SQLSTATE;
+      WHEN OTHERS OR ASSERT_FAILURE OR QUERY_CANCELED THEN seen := 'error ' || SQLSTATE;
     END;
     PERFORM set_config('role', me, true);
+    IF seen IS NULL THEN
+      -- Counted again, for a message that arrives or goes meanwhile
+      messages_after := (SELECT count(*) FROM public.contact_messages);
+      seen := CASE WHEN visible = 0 THEN 'none'
+        WHEN visible BETWEEN least(messages, messages_after) AND greatest(messages, messages_after) THEN 'all'
+        ELSE 'some' END;
+    END IF;
     IF seen IS DISTINCT FROM chk.expected THEN
       RAISE EXCEPTION 'FAILED [%] %: expected <%>, found <%>', chk.source, chk.name, chk.expected, seen;
     END IF;
