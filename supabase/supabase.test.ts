@@ -87,7 +87,136 @@ describe('migrations', () => {
   });
 });
 
-// A static check of the text of config.toml; what the project does is proved by verify.sql.
+// A static check of the text of verify.sql. Whether the database passes it is only known by running
+// it against the project, as .claude/rules/supabase.md says.
+describe('verify.sql', () => {
+  const text = code(read(new URL('verify.sql', dir)));
+  const migrations = [...sql.values()].map(code).join('\n');
+  // Without the words inside quotes (names of privileges, messages), which run nothing
+  const statements = text.replace(/'(?:[^']|'')*'/g, ' ');
+  // By name, so that a later migration that replaces a function is the one that counts
+  const bodies = new Map([...[...sql.values()].join('\n')
+    .matchAll(/^create\s+(?:or\s+replace\s+)?function\s+public\.(\w+)[\s\S]*?(\$\w*\$)([\s\S]*?)\2/gim)]
+    .map(([, name, , body]) => [name, body]));
+  const names = (pattern: RegExp) => [...migrations.matchAll(pattern)].map((match) => match[1]);
+
+  it('is one read-only transaction that ends in rollback', () => {
+    const outside = statements.replace(/(\$\w*\$)[\s\S]*?\1/g, '$$$$');
+    assert.deepEqual(
+      outside.split(';').map((statement) => statement.trim().split(/\s+/)[0].toUpperCase()),
+      ['BEGIN', 'SET', 'SET', 'SET', 'SET', 'DO', 'SELECT', 'ROLLBACK', ''],
+    );
+    assert.match(outside, /^\s*begin\s+read\s+only\s*;/i);
+    assert.match(outside, /;\s*rollback\s*;\s*$/i);
+    // Nor does the block end the transaction by itself
+    assert.equal(statements.match(/\b(?:commit|rollback|savepoint|prepare)\b/gi)!.length, 1);
+  });
+
+  it('writes nothing, not even what it would undo', () => {
+    assert.doesNotMatch(statements, /\b(?:insert|update|delete|merge|truncate|copy|create|alter|drop|grant|revoke|comment|call|execute|lock|notify|refresh|reindex|vacuum)\b/i);
+    // In the block SELECT INTO fills a variable, but a selection run alone would create a table
+    assert.doesNotMatch(statements, /\binto\b/i);
+    // Functions that write, that run SQL from a text, or that reach outside the transaction
+    assert.doesNotMatch(text, /\b(?:dblink\w*|setval|nextval|pg_notify|pg_logical_\w+|pg_(?:terminate|cancel)_backend|pg_(?:try_)?advisory_\w+|lo_\w+|\w+_to_xml\w*|ts_stat|net\.http\w*|cron\.\w+)\b/i);
+    // The search_path is empty: what has no schema is Postgres's own. With one, only the hooks,
+    // which only read, and auth.jwt() are called
+    assert.match(statements, /^set\s+local\s+search_path\s*=\s*;/im);
+    const called = [...statements.matchAll(/([\w\x22]+\s*\.\s*[\w\x22]+)\s*\(/g)].map((match) => match[1]);
+    assert.deepEqual([...new Set(called)].sort(), ['auth.jwt', ...[...bodies.keys()].map((name) => `public.${name}`)].sort());
+    for (const [name, body] of bodies) {
+      assert.doesNotMatch(body, /\b(?:insert|update|delete|merge|truncate|execute|perform|create|alter|drop)\b/i, `${name} must only read`);
+    }
+    // Every setting lasts as long as the transaction, which stays read-only
+    assert.doesNotMatch(statements, /\bset\s+(?!local\b)/i);
+    assert.doesNotMatch(statements, /\bread\s+write\b/i);
+    assert.doesNotMatch(text, /transaction_read_only/i);
+    for (const [call] of text.matchAll(/set_config\(.*\);/g)) assert.match(call, /, true\);$/);
+  });
+
+  it('prints nothing the database holds', () => {
+    const real = /\b(?:answer|event|listed|unlisted|user_\w+|messages\w*|visible|claims|sqlerrm|message_text|pg_exception_\w+)\b/i;
+    // Only words reach `seen`: what is compared is left out, what it is given stays
+    const given = [...statements.matchAll(/\bseen\s*:=([^;]*);/gi)].map((match) => match[1]);
+    const said = [...statements.matchAll(/\breport\s*:=([^;]*);/gi)].map((match) => match[1]);
+    const raised = [...statements.matchAll(/\braise\b([^;]*);/gi)].map((match) => match[1]);
+    assert.ok(given.length > 0 && said.length > 0 && raised.length > 0);
+    for (const value of given) assert.doesNotMatch(value.replace(/\bwhen\b[\s\S]*?\bthen\b/gi, ''), real);
+    for (const value of said) assert.doesNotMatch(value, real);
+    // The claims of a failure are written in the script
+    for (const value of raised) assert.doesNotMatch(value.replace('chk.claims', ''), real);
+    assert.match(statements, /^set\s+local\s+client_min_messages\s*=/im);
+
+    // OTHERS alone does not catch an ASSERT that fails nor a cancelled query
+    const others = statements.match(/\bwhen\s+others\b[^;]*?\bthen\b/gi)!;
+    assert.ok(others.length > 0);
+    for (const handler of others) assert.match(handler, /^when others or assert_failure or query_canceled then$/i);
+
+    // A definition may hold a value: the first failure, that of the definitions, shows only what
+    // it expected, and no other reads one
+    const first = text.search(/\braise\s+exception\b/i);
+    assert.doesNotMatch(text.slice(first, text.indexOf(';', first)), /found/i);
+    assert.doesNotMatch(text.slice(first), /\bpg_get_(?!userbyid\b)\w+|\bproconfig\b/i);
+
+    // A hook is called only once its code is known to be that of the migration
+    const compared = text.indexOf('has the code of the migration');
+    const call = Math.min(...[...bodies.keys()].map((name) => text.indexOf(`public.${name}(chk`)));
+    assert.ok(first < compared && compared < call);
+    assert.match(text.slice(compared, call), /\braise\s+exception\b/i);
+  });
+
+  it('knows the code of each hook, as its last migration leaves it', () => {
+    for (const [name, body] of bodies) {
+      const hash = createHash('sha256').update(body).digest('hex');
+      assert.ok(text.includes(`'${name}', '${hash}'`), `verify.sql must expect the sha256 ${hash} of ${name}`);
+    }
+  });
+
+  it('knows the owner and the comments of the migrations by their hash', () => {
+    const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+    const rows = [...migrations.matchAll(/insert\s+into\s+public\.allowed_users[^;]*?values\s*\(\s*(\d+)\s*,\s*'\w+'\s*,\s*'(\w+)'\s*\)/gi)];
+    assert.equal(rows.length, 1);
+    assert.ok(text.includes(`'${sha256(`${rows[0][1]}:${rows[0][2]}`)}'`), 'the owner of the migrations');
+    const comments = new Map([...migrations.matchAll(/comment\s+on\s+(?:table|column)\s+(?:public\.)?([\w.]+)\s+is\s+'((?:[^']|'')*)'/gi)]
+      .map(([, name, comment]) => [name, comment.replace(/''/g, '\'')]));
+    assert.equal(comments.size, migrations.match(/\bcomment\s+on\b/gi)!.length);
+    const hash = sha256([...comments.keys()].sort().map((name) => `${name}: ${comments.get(name)}`).join('\n'));
+    assert.ok(text.includes(`'${hash}'`), `verify.sql must expect the sha256 ${hash} of the comments`);
+  });
+
+  it('names everything the migrations create, and has a check from each of them', () => {
+    const created = [
+      ...names(/create\s+(?:or\s+replace\s+)?function\s+(?:public\.)?(\w+)/gi),
+      ...names(/create\s+policy\s+(\w+)/gi),
+      ...names(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?(\w+)/gi),
+      ...names(/create\s+(?:unique\s+)?index\s+(?:if\s+not\s+exists\s+)?(\w+)/gi),
+      ...names(/add\s+column\s+(?:if\s+not\s+exists\s+)?(\w+)/gi),
+    ];
+    // Every CREATE must have been matched by a pattern above; the other name is the added column
+    assert.equal(created.length, migrations.match(/\bcreate\b|\badd\s+column\b/gi)!.length);
+    for (const name of created) {
+      assert.match(text, new RegExp(`\\b${name}\\b`), `verify.sql has no check of ${name}`);
+    }
+    for (const file of files) {
+      const number = file.slice(0, 3);
+      assert.match(text, new RegExp(`\\('(?:\\d{3}, )*${number}(?:, \\d{3})*',`), `verify.sql has no check from ${number}`);
+    }
+  });
+
+  it('expects the refusal the hooks give, which the callback of the login recognises', () => {
+    const [, message] = text.match(/'message'\s*,\s*'([^']*)'/)!;
+    assert.ok(migrations.includes(`'message', '${message}'`));
+    assert.equal(signInFailure({ message }), 'no-access');
+  });
+
+  it('holds no real id, name or email', () => {
+    const whole = read(new URL('verify.sql', dir));
+    const [, id, login] = migrations.match(/values\s*\(\s*(\d+)\s*,\s*'(\w+)'/i)!;
+    assert.ok(!whole.includes(id) && !whole.includes(login) && !whole.includes('@'));
+    for (const [digits] of whole.matchAll(/\b\d{6,}\b/g)) assert.match(digits, /^9{12}\d{6}$/);
+  });
+});
+
+// A static check of the text of config.toml; what the database does is proved by verify.sql.
 describe('config.toml', () => {
   const config = read(new URL('config.toml', dir));
   const declared = config.replace(/^\s*#.*$/gm, '');
