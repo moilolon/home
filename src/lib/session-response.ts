@@ -1,7 +1,14 @@
 // What /api/session answers, for a session already read.
 import type { Session } from '@moilolon/auth';
 import { NextResponse, type NextRequest } from 'next/server.js';
-import { allowedOrigin, clearMarker, SESSION_MARKER, setMarker } from './auth.ts';
+import {
+  allowedOrigin,
+  clearMarker,
+  randomMark,
+  SESSION_MARKER,
+  sessionMark,
+  setMarker,
+} from './auth.ts';
 import { UNKNOWN } from './read-session.ts';
 
 export interface User {
@@ -40,7 +47,14 @@ export function sessionResponse(
   }
   if (unknown) return response;
   if (session) {
-    setMarker(response);
+    const mark = sessionMark(session.claims);
+    if (mark) {
+      setMarker(response, mark);
+    } else if (!request.cookies.get(SESSION_MARKER)?.value) {
+      // Only when none came: with another one in every answer, a site that asks again when the
+      // marker changes would never stop.
+      setMarker(response, randomMark());
+    }
   } else if (request.cookies.has(SESSION_MARKER)) {
     // Also when session cookies came: they are of no session, and the marker would keep every site
     // asking.

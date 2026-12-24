@@ -168,7 +168,7 @@ async function load({ cookie = '', user = null, lang = 'en', bare = false }: {
 }
 
 const signIn = 'https://moilolon.com/login?next=https%3A%2F%2Fdashboard.moilolon.com%2Fgroceries%3Fx%3D1';
-const signedIn = 'a=b; moilolon-session=1';
+const signedIn = 'a=b; moilolon-session=0123456789abcdef0123456789abcdef';
 const owner = { name: '<img src=x>', avatar: 'https://avatars.githubusercontent.com/u/1' };
 
 describe('nav.js account button', () => {
@@ -186,6 +186,14 @@ describe('nav.js account button', () => {
       assert.equal(link.children[0].tag, 'svg');
       page.speak('es');
       assert.equal(page.controls()[0].title, 'Entrar');
+    }
+  });
+
+  it('asks home whatever the value of the cookie is', async () => {
+    for (const mark of ['1', 'f'.repeat(32), '0'.repeat(32)]) {
+      const page = await load({ cookie: `moilolon-session=${mark}`, user: owner });
+      assert.equal(page.requests.length, 1, mark);
+      assert.equal(page.controls()[0].tag, 'button');
     }
   });
 

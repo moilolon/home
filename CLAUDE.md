@@ -111,10 +111,19 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   `/login`, `/auth/*`, `/logout` and `/api/session`; its matcher is a literal.
 - Cookies of the login besides the session: `moilolon-session` (readable, no secret: what
   `nav.js` looks at before asking `/api/session`, set at sign-in, removed at sign-out and when
-  there is nobody for sure) and `moilolon-next` (`httpOnly`, ten minutes: the `next` while the
-  visitor is at GitHub, so that the return URL carries no query). Both are removed as the package removes
-  its own: with `AUTH_COOKIE_DOMAIN`, first the one of the host alone and then the one of the
+  there is nobody for sure; its value is below) and `moilolon-next` (`httpOnly`, ten minutes: the
+  `next` while the visitor is at GitHub, so that the return URL carries no query). Both are removed
+  as the package removes its own: with `AUTH_COOKIE_DOMAIN`, first the one of the host alone and then the one of the
   domain. A sign-in also removes a marker of the host alone before it writes its own.
+- The value of `moilolon-session` is the mark of the session, so that a site can tell that what it
+  keeps is of another one: the first 128 bits, as 32 hex digits, of SHA-256 over
+  `moilolon-session:` and the `session_id` claim (`sessionMark` in `src/lib/auth.ts`). It stays
+  when the token is renewed, changes with each sign-in and says nothing of who it is. The callback
+  and `/api/session` write the same one, only from a verified token. When there is a session and no
+  mark can be read (the signing keys do not answer the callback, or no `session_id`), the callback
+  writes a random value of the same form, which the next good `/api/session` corrects, and
+  `/api/session` leaves the marker that came, or writes a random one if none did: never another in
+  every answer, because dashboard asks again when it changes.
 - The callback removes the PKCE verifier cookies however the sign-in ends, with the package's
   `clearVerifiers`; `signOut` removes them by itself.
 - `next` always passes through the package's `safeNext`, and a POST from another web is refused

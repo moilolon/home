@@ -6,7 +6,7 @@ import { GET as callback } from '../app/auth/callback/route.ts';
 import { POST as signin } from '../app/auth/signin/route.ts';
 import * as logout from '../app/logout/route.ts';
 import { config } from '../proxy.ts';
-import { clearMarker, seeOther, setMarker, startMarker } from './auth.ts';
+import { clearMarker, seeOther, sessionMark, setMarker, startMarker } from './auth.ts';
 import { UNKNOWN } from './read-session.ts';
 import { sessionResponse } from './session-response.ts';
 
@@ -20,8 +20,15 @@ delete process.env.AUTH_ALLOWED_HOSTS;
 const SITE = 'https://moilolon.com';
 const base64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const stored = (value: unknown) => `base64-${base64(value)}`;
+const SESSION_ID = '11111111-2222-4333-8444-555555555555';
+// printf 'moilolon-session:%s' "$SESSION_ID" | sha256sum | cut -c1-32
+const MARK = 'fc938b26568be46e665a44c9fe8a1421';
 const session = () => ({
-  access_token: `${base64({ alg: 'HS256' })}.${base64({ sub: 'u1' })}.c2ln`,
+  access_token: `${base64({ alg: 'HS256' })}.${base64({
+    sub: 'u1',
+    session_id: SESSION_ID,
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  })}.c2ln`,
   refresh_token: 'refresh',
   token_type: 'bearer',
   expires_in: 3600,
@@ -36,9 +43,14 @@ const realFetch = globalThis.fetch;
 
 beforeEach(() => {
   asked = [];
-  answer = (url) => (url.includes('/token')
-    ? Response.json({ ...session(), provider_token: 'github-token' })
-    : new Response(null, { status: 204 }));
+  answer = (url) => {
+    if (url.includes('/token')) {
+      return Response.json({ ...session(), provider_token: 'github-token' });
+    }
+    // How a token signed with a shared secret, as these are, is verified
+    if (url.endsWith('/user')) return Response.json({ id: 'u1' });
+    return new Response(null, { status: 204 });
+  };
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = input instanceof Request ? input.url : String(input);
     asked.push(url);
@@ -71,13 +83,16 @@ const removed = (response: Response, name: string) =>
 
 const signedIn = () => ({
   'sb-fake-auth-token': stored(session()),
-  'moilolon-session': '1',
+  'moilolon-session': MARK,
 });
 const owner = {
   userId: 'u1',
   email: 'someone@example.com',
   role: 'owner',
-  claims: { user_metadata: { full_name: '<b>Owner</b>', avatar_url: 'javascript:alert(1)' } },
+  claims: {
+    session_id: SESSION_ID,
+    user_metadata: { full_name: '<b>Owner</b>', avatar_url: 'javascript:alert(1)' },
+  },
 };
 
 // The PKCE verifiers a sign-in can leave behind; @moilolon/auth removes them.
@@ -108,7 +123,7 @@ const markerRemoval = (scoped: boolean) =>
 const nextRemoval = (scoped: boolean) =>
   removalLines('moilolon-next', scoped, { path: '/auth' });
 
-const markerLine = (scoped: boolean) => 'moilolon-session=1; Path=/; Max-Age=34560000; '
+const markerLine = (scoped: boolean) => `moilolon-session=${MARK}; Path=/; Max-Age=34560000; `
   + `${scoped ? 'Domain=.moilolon.com; ' : ''}Secure; SameSite=lax`;
 // The date a written cookie expires on changes with the clock
 const undated = (lines: string[]) => lines.map((line) =>
@@ -226,10 +241,27 @@ describe('/api/session', () => {
 });
 
 describe('the marker', () => {
+  it('is 128 bits of a hash of the session, and not its id', () => {
+    assert.equal(sessionMark({ session_id: SESSION_ID }), MARK);
+    assert.match(MARK, /^[0-9a-f]{32}$/);
+    assert.notEqual(MARK, SESSION_ID.replaceAll('-', ''));
+  });
+
+  it('is of the session alone, whatever else the token says', () => {
+    const others = { sub: 'u2', email: 'a@example.com', exp: 1, iat: 2, user_role: 'owner' };
+    assert.equal(sessionMark({ ...others, session_id: SESSION_ID }), MARK);
+  });
+
+  it('is none without a session_id that can be read', () => {
+    for (const claims of [undefined, {}, { sub: 'u1' }, { session_id: '' }, { session_id: 7 }]) {
+      assert.equal(sessionMark(claims), null);
+    }
+  });
+
   it('has no removal after it when the response already holds it', () => {
     const written = seeOther('/');
-    setMarker(written);
-    startMarker(written);
+    setMarker(written, MARK);
+    startMarker(written, MARK);
     assert.deepEqual(undated(setCookies(written)), [markerLine(true)]);
     clearMarker(written);
     assert.deepEqual(setCookies(written), markerRemoval(true).slice(1));
@@ -368,7 +400,7 @@ describe('/auth/callback', () => {
     const token = cookies.find((line) => line.startsWith('sb-fake-auth-token=base64-'))!;
     assert.match(token, /HttpOnly/i);
     assert.doesNotMatch(Buffer.from(token.split(/[=;]/)[1].slice(7), 'base64url').toString(), /github-token/);
-    const marker = cookies.find((line) => line.startsWith('moilolon-session=1'))!;
+    const marker = cookies.find((line) => line.startsWith(`moilolon-session=${MARK};`))!;
     assert.doesNotMatch(marker, /HttpOnly/i);
     assert.match(marker, /Secure/i);
     assert.match(marker, /Domain=\.moilolon\.com/);
@@ -391,7 +423,7 @@ describe('/auth/callback', () => {
   });
 
   const noSession = (response: Response) => assert.ok(!setCookies(response)
-    .some((line) => /^(moilolon-session=1|sb-fake-auth-token=base64-)/.test(line)));
+    .some((line) => /^(moilolon-session=[^;]|sb-fake-auth-token=base64-)/.test(line)));
 
   it('sends an account that is not on the list to /no-access', async () => {
     const response = await back('/', 'error=access_denied&error_code=hook&error_description=This+account+is+not+on+the+list.');
