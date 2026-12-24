@@ -113,8 +113,8 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   `nav.js` looks at before asking `/api/session`, set at sign-in, removed at sign-out and when
   there is nobody for sure; its value is below) and `moilolon-next` (`httpOnly`, ten minutes: the
   `next` while the visitor is at GitHub, so that the return URL carries no query). Both are removed
-  as the package removes its own: with `AUTH_COOKIE_DOMAIN`, first the one of the host alone and then the one of the
-  domain. A sign-in also removes a marker of the host alone before it writes its own.
+  as the package removes its own: with `AUTH_COOKIE_DOMAIN`, first the one of the host alone and
+  then the one of the domain. A sign-in also removes a marker of the host alone before it writes its own.
 - The value of `moilolon-session` is the mark of the session, so that a site can tell that what it
   keeps is of another one: the first 128 bits, as 32 hex digits, of SHA-256 over
   `moilolon-session:` and the `session_id` claim (`sessionMark` in `src/lib/auth.ts`). It stays
@@ -124,6 +124,13 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   writes a random value of the same form, which the next good `/api/session` corrects, and
   `/api/session` leaves the marker that came, or writes a random one if none did: never another in
   every answer, because dashboard asks again when it changes.
+- `/api/session` writes the mark only when none came, when another one came, or when the verified
+  token was issued in the last 30 seconds (`iat`, `JUST_ISSUED_SECONDS` in `src/lib/auth.ts`),
+  whoever renewed it, so that the 400 days of the marker start over in a browser in use: the
+  renewal is `src/proxy.ts`'s and the route is not told of it. Otherwise it writes nothing, so that
+  a late answer does not put the mark of an earlier session over the one of whoever signed in
+  meanwhile. Two limits: a late answer to a request handled in those 30 seconds still can, and with
+  the clocks of Supabase and home more than 30 seconds apart the days do not start over.
 - The callback removes the PKCE verifier cookies however the sign-in ends, with the package's
   `clearVerifiers`; `signOut` removes them by itself.
 - `next` always passes through the package's `safeNext`, and a POST from another web is refused

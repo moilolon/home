@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { authMatcher } from '@moilolon/auth';
 import { NextRequest } from 'next/server.js';
 import { GET as callback } from '../app/auth/callback/route.ts';
@@ -232,12 +232,49 @@ describe('/api/session', () => {
   });
 
   eachCookieDomain(
-    'writes the marker again for a good session, and removes none',
+    'writes the marker when none came or it is not the one of the session, and removes none',
     async (scoped) => {
-      const good = sessionResponse(request('/api/session', { cookies: signedIn() }), owner);
-      assert.deepEqual(undated(setCookies(good)), [markerLine(scoped)]);
+      const others = [{}, ...['', '1', 'a'.repeat(32)].map((value) => ({ 'moilolon-session': value }))];
+      for (const cookies of others) {
+        const good = sessionResponse(request('/api/session', { cookies }), owner);
+        assert.deepEqual(undated(setCookies(good)), [markerLine(scoped)]);
+      }
     },
   );
+
+  // A late answer for the owner must not undo the marker of whoever signed in on another tab
+  eachCookieDomain('writes no cookie when the marker that came is right', async () => {
+    const good = sessionResponse(request('/api/session', { cookies: signedIn() }), owner);
+    assert.equal(good.status, 200);
+    assert.deepEqual(setCookies(good), []);
+  });
+
+  describe('with the right marker and a token issued', () => {
+    const NOW = 1_800_000_000;
+    const cases: [string, unknown, boolean][] = [
+      ['now', NOW, true],
+      ['30 seconds ago', NOW - 30, true],
+      ['31 seconds ago', NOW - 31, false],
+      ['30 seconds ahead, by a clock that is fast', NOW + 30, true],
+      ['31 seconds ahead', NOW + 31, false],
+      ['a year ahead', NOW + 365 * 24 * 60 * 60, false],
+      ['at no time it says', undefined, false],
+      ['at a time that is no number', String(NOW), false],
+      ['at NaN', NaN, false],
+    ];
+    for (const [name, iat, written] of cases) {
+      it(`${name}, ${written ? 'writes it again for its days to start over' : 'writes nothing'}`, () => {
+        mock.timers.enable({ apis: ['Date'], now: NOW * 1000 });
+        try {
+          const found = { ...owner, claims: { ...owner.claims, iat } };
+          const good = sessionResponse(request('/api/session', { cookies: signedIn() }), found);
+          assert.deepEqual(undated(setCookies(good)), written ? [markerLine(true)] : []);
+        } finally {
+          mock.timers.reset();
+        }
+      });
+    }
+  });
 });
 
 describe('the marker', () => {

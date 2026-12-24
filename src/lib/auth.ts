@@ -21,6 +21,15 @@ export const NEXT_COOKIE = 'moilolon-next';
 // As long as the session cookies of @moilolon/auth
 const MARKER_MAX_AGE = 400 * 24 * 60 * 60;
 const MARK_BYTES = 16;
+/**
+ * How long after its token was issued a session has its marker written again although it is right,
+ * so that its 400 days start over in a browser in use. The renewal is proxy.ts's, before the route
+ * runs, and nothing tells the route of it: the age of the token does. It costs two things. A late
+ * answer to a request handled within these seconds can still put its marker over the one of a
+ * session opened meanwhile; and with the clocks of Supabase and home further apart than this, the
+ * days do not start over.
+ */
+const JUST_ISSUED_SECONDS = 30;
 const NEXT_MAX_AGE = 10 * 60;
 const NEXT_MAX_LENGTH = 2000;
 
@@ -70,6 +79,14 @@ export function sessionMark(claims: Record<string, unknown> | undefined): string
     .update(`moilolon-session:${id}`)
     .digest('hex')
     .slice(0, MARK_BYTES * 2);
+}
+
+/**
+ * Whether the verified token was issued just now, whoever renewed it. In both directions, because
+ * the clock of Supabase may be ahead; without an `iat` that can be read, it was not.
+ */
+export function justIssued({ iat }: Record<string, unknown>) {
+  return typeof iat === 'number' && Math.abs(Date.now() / 1000 - iat) <= JUST_ISSUED_SECONDS;
 }
 
 /**

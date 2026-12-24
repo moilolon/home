@@ -36,15 +36,16 @@ let kids = 0;
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const OTHER_ID = '99999999-2222-4333-8444-555555555555';
-interface TokenOptions { left?: number; alg?: string; id?: string | null }
+interface TokenOptions { left?: number; alg?: string; id?: string | null; age?: number }
 
 // A session whose access token is signed with the given key, under the project's key id.
-function sessionOf(key: KeyObject, { left = 3600, alg = 'ES256', id = ID }: TokenOptions = {}) {
+function sessionOf(key: KeyObject, { left = 3600, alg = 'ES256', id = ID, age = 600 }: TokenOptions = {}) {
   kid = `k${++kids}`;
   const expires = Math.floor(Date.now() / 1000) + left;
   const signed = `${base64({ alg, kid })}.${base64({
     sub: 'u1',
     exp: expires,
+    iat: Math.floor(Date.now() / 1000) - age,
     user_role: 'owner',
     user_metadata: { full_name: 'Owner' },
     ...(id === null ? {} : { session_id: id }),
@@ -143,6 +144,26 @@ describe('the mark of the session', () => {
     };
     assert.equal(markIn((await ask(sessionCookie(old))).written), mark);
     assert.equal(renewals, 1);
+  });
+
+  it('is written again after a renewal, by proxy.ts or here, and otherwise not', async () => {
+    const { session, mark } = await signIn(sessionOf(key));
+    const marker = `moilolon-session=${mark}`;
+    assert.deepEqual((await ask(`${sessionCookie(session)}; ${marker}`)).written, []);
+
+    const old = `${sessionCookie(sessionOf(key, { left: -10, age: 3610 }))}; ${marker}`;
+    const renewed = sessionOf(key, { age: 0 });
+    failing.token = () => Response.json(renewed);
+    assert.equal(markIn((await ask(old)).written), mark);
+
+    // As in production: proxy.ts renews, and the route is given the new token
+    const forwarded = await updateSession(
+      new NextRequest('https://moilolon.com/api/session', { headers: { cookie: old } }),
+    );
+    assert.ok(forwarded.cookies.has('sb-fake-auth-token'), 'renewed by proxy.ts');
+    failing.token = () => assert.fail('renewed twice');
+    const { written } = await ask(forwarded.headers.get('x-middleware-request-cookie')!);
+    assert.equal(markIn(written), mark);
   });
 
   it('is another for another session of the same person', async () => {
