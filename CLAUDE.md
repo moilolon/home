@@ -129,8 +129,10 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   whoever renewed it, so that the 400 days of the marker start over in a browser in use: the
   renewal is `src/proxy.ts`'s and the route is not told of it. Otherwise it writes nothing, so that
   a late answer does not put the mark of an earlier session over the one of whoever signed in
-  meanwhile. Two limits: a late answer to a request handled in those 30 seconds still can, and with
-  the clocks of Supabase and home more than 30 seconds apart the days do not start over.
+  meanwhile. Three limits: a late answer to a request handled in those 30 seconds still can; so can
+  one to a request that came with `1`, with a random mark or with no marker, whatever the age of the
+  token, and it lasts at most until the first good answer; and with the clocks of Supabase and home
+  more than 30 seconds apart the days do not start over.
 - The callback removes the PKCE verifier cookies however the sign-in ends, with the package's
   `clearVerifiers`; `signOut` removes them by itself.
 - `next` always passes through the package's `safeNext`, and a POST from another web is refused
