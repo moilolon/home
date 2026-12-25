@@ -1,7 +1,15 @@
 // What /api/session answers, for a session already read.
 import type { Session } from '@moilolon/auth';
 import { NextResponse, type NextRequest } from 'next/server.js';
-import { allowedOrigin, clearMarker, SESSION_MARKER, setMarker } from './auth.ts';
+import {
+  allowedOrigin,
+  clearMarker,
+  justIssued,
+  randomMark,
+  SESSION_MARKER,
+  sessionMark,
+  setMarker,
+} from './auth.ts';
 import { UNKNOWN } from './read-session.ts';
 
 export interface User {
@@ -40,7 +48,17 @@ export function sessionResponse(
   }
   if (unknown) return response;
   if (session) {
-    setMarker(response);
+    const mark = sessionMark(session.claims);
+    const came = request.cookies.get(SESSION_MARKER)?.value;
+    if (mark) {
+      // Not in every answer: a late one, of a session whose marker was right when it was asked,
+      // would put it over the one of whoever signed in meanwhile on another tab.
+      if (came !== mark || justIssued(session.claims)) setMarker(response, mark);
+    } else if (!came) {
+      // Only when none came: with another one in every answer, a site that asks again when the
+      // marker changes would never stop.
+      setMarker(response, randomMark());
+    }
   } else if (request.cookies.has(SESSION_MARKER)) {
     // Also when session cookies came: they are of no session, and the marker would keep every site
     // asking.

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { authMatcher } from '@moilolon/auth';
 import { NextRequest } from 'next/server.js';
 import { GET as callback } from '../app/auth/callback/route.ts';
 import { POST as signin } from '../app/auth/signin/route.ts';
 import * as logout from '../app/logout/route.ts';
 import { config } from '../proxy.ts';
-import { clearMarker, seeOther, setMarker, startMarker } from './auth.ts';
+import { clearMarker, seeOther, sessionMark, setMarker, startMarker } from './auth.ts';
 import { UNKNOWN } from './read-session.ts';
 import { sessionResponse } from './session-response.ts';
 
@@ -20,8 +20,15 @@ delete process.env.AUTH_ALLOWED_HOSTS;
 const SITE = 'https://moilolon.com';
 const base64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const stored = (value: unknown) => `base64-${base64(value)}`;
+const SESSION_ID = '11111111-2222-4333-8444-555555555555';
+// printf 'moilolon-session:%s' "$SESSION_ID" | sha256sum | cut -c1-32
+const MARK = 'fc938b26568be46e665a44c9fe8a1421';
 const session = () => ({
-  access_token: `${base64({ alg: 'HS256' })}.${base64({ sub: 'u1' })}.c2ln`,
+  access_token: `${base64({ alg: 'HS256' })}.${base64({
+    sub: 'u1',
+    session_id: SESSION_ID,
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  })}.c2ln`,
   refresh_token: 'refresh',
   token_type: 'bearer',
   expires_in: 3600,
@@ -36,9 +43,14 @@ const realFetch = globalThis.fetch;
 
 beforeEach(() => {
   asked = [];
-  answer = (url) => (url.includes('/token')
-    ? Response.json({ ...session(), provider_token: 'github-token' })
-    : new Response(null, { status: 204 }));
+  answer = (url) => {
+    if (url.includes('/token')) {
+      return Response.json({ ...session(), provider_token: 'github-token' });
+    }
+    // How a token signed with a shared secret, as these are, is verified
+    if (url.endsWith('/user')) return Response.json({ id: 'u1' });
+    return new Response(null, { status: 204 });
+  };
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = input instanceof Request ? input.url : String(input);
     asked.push(url);
@@ -71,13 +83,16 @@ const removed = (response: Response, name: string) =>
 
 const signedIn = () => ({
   'sb-fake-auth-token': stored(session()),
-  'moilolon-session': '1',
+  'moilolon-session': MARK,
 });
 const owner = {
   userId: 'u1',
   email: 'someone@example.com',
   role: 'owner',
-  claims: { user_metadata: { full_name: '<b>Owner</b>', avatar_url: 'javascript:alert(1)' } },
+  claims: {
+    session_id: SESSION_ID,
+    user_metadata: { full_name: '<b>Owner</b>', avatar_url: 'javascript:alert(1)' },
+  },
 };
 
 // The PKCE verifiers a sign-in can leave behind; @moilolon/auth removes them.
@@ -108,7 +123,7 @@ const markerRemoval = (scoped: boolean) =>
 const nextRemoval = (scoped: boolean) =>
   removalLines('moilolon-next', scoped, { path: '/auth' });
 
-const markerLine = (scoped: boolean) => 'moilolon-session=1; Path=/; Max-Age=34560000; '
+const markerLine = (scoped: boolean) => `moilolon-session=${MARK}; Path=/; Max-Age=34560000; `
   + `${scoped ? 'Domain=.moilolon.com; ' : ''}Secure; SameSite=lax`;
 // The date a written cookie expires on changes with the clock
 const undated = (lines: string[]) => lines.map((line) =>
@@ -217,19 +232,73 @@ describe('/api/session', () => {
   });
 
   eachCookieDomain(
-    'writes the marker again for a good session, and removes none',
+    'writes the marker when none came or it is not the one of the session, and removes none',
     async (scoped) => {
-      const good = sessionResponse(request('/api/session', { cookies: signedIn() }), owner);
-      assert.deepEqual(undated(setCookies(good)), [markerLine(scoped)]);
+      const others = [{}, ...['', '1', 'a'.repeat(32)].map((value) => ({ 'moilolon-session': value }))];
+      for (const cookies of others) {
+        const good = sessionResponse(request('/api/session', { cookies }), owner);
+        assert.deepEqual(undated(setCookies(good)), [markerLine(scoped)]);
+      }
     },
   );
+
+  // A late answer for the owner must not undo the marker of whoever signed in on another tab
+  eachCookieDomain('writes no cookie when the marker that came is right', async () => {
+    const good = sessionResponse(request('/api/session', { cookies: signedIn() }), owner);
+    assert.equal(good.status, 200);
+    assert.deepEqual(setCookies(good), []);
+  });
+
+  describe('with the right marker and a token issued', () => {
+    const NOW = 1_800_000_000;
+    const cases: [string, unknown, boolean][] = [
+      ['now', NOW, true],
+      ['30 seconds ago', NOW - 30, true],
+      ['31 seconds ago', NOW - 31, false],
+      ['30 seconds ahead, by a clock that is fast', NOW + 30, true],
+      ['31 seconds ahead', NOW + 31, false],
+      ['a year ahead', NOW + 365 * 24 * 60 * 60, false],
+      ['at no time it says', undefined, false],
+      ['at a time that is no number', String(NOW), false],
+      ['at NaN', NaN, false],
+    ];
+    for (const [name, iat, written] of cases) {
+      it(`${name}, ${written ? 'writes it again for its days to start over' : 'writes nothing'}`, () => {
+        mock.timers.enable({ apis: ['Date'], now: NOW * 1000 });
+        try {
+          const found = { ...owner, claims: { ...owner.claims, iat } };
+          const good = sessionResponse(request('/api/session', { cookies: signedIn() }), found);
+          assert.deepEqual(undated(setCookies(good)), written ? [markerLine(true)] : []);
+        } finally {
+          mock.timers.reset();
+        }
+      });
+    }
+  });
 });
 
 describe('the marker', () => {
+  it('is 128 bits of a hash of the session, and not its id', () => {
+    assert.equal(sessionMark({ session_id: SESSION_ID }), MARK);
+    assert.match(MARK, /^[0-9a-f]{32}$/);
+    assert.notEqual(MARK, SESSION_ID.replaceAll('-', ''));
+  });
+
+  it('is of the session alone, whatever else the token says', () => {
+    const others = { sub: 'u2', email: 'a@example.com', exp: 1, iat: 2, user_role: 'owner' };
+    assert.equal(sessionMark({ ...others, session_id: SESSION_ID }), MARK);
+  });
+
+  it('is none without a session_id that can be read', () => {
+    for (const claims of [undefined, {}, { sub: 'u1' }, { session_id: '' }, { session_id: 7 }]) {
+      assert.equal(sessionMark(claims), null);
+    }
+  });
+
   it('has no removal after it when the response already holds it', () => {
     const written = seeOther('/');
-    setMarker(written);
-    startMarker(written);
+    setMarker(written, MARK);
+    startMarker(written, MARK);
     assert.deepEqual(undated(setCookies(written)), [markerLine(true)]);
     clearMarker(written);
     assert.deepEqual(setCookies(written), markerRemoval(true).slice(1));
@@ -368,7 +437,7 @@ describe('/auth/callback', () => {
     const token = cookies.find((line) => line.startsWith('sb-fake-auth-token=base64-'))!;
     assert.match(token, /HttpOnly/i);
     assert.doesNotMatch(Buffer.from(token.split(/[=;]/)[1].slice(7), 'base64url').toString(), /github-token/);
-    const marker = cookies.find((line) => line.startsWith('moilolon-session=1'))!;
+    const marker = cookies.find((line) => line.startsWith(`moilolon-session=${MARK};`))!;
     assert.doesNotMatch(marker, /HttpOnly/i);
     assert.match(marker, /Secure/i);
     assert.match(marker, /Domain=\.moilolon\.com/);
@@ -391,7 +460,7 @@ describe('/auth/callback', () => {
   });
 
   const noSession = (response: Response) => assert.ok(!setCookies(response)
-    .some((line) => /^(moilolon-session=1|sb-fake-auth-token=base64-)/.test(line)));
+    .some((line) => /^(moilolon-session=[^;]|sb-fake-auth-token=base64-)/.test(line)));
 
   it('sends an account that is not on the list to /no-access', async () => {
     const response = await back('/', 'error=access_denied&error_code=hook&error_description=This+account+is+not+on+the+list.');

@@ -23,6 +23,7 @@ registerHooks({
 // Imported after the hook: the package reads next/headers too
 const { updateSession } = await import('@moilolon/auth');
 const { GET } = await import('../app/api/session/route.ts');
+const { GET: callback } = await import('../app/auth/callback/route.ts');
 
 const pair = () => generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const project = pair();
@@ -33,25 +34,36 @@ const base64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('
 let kid = '';
 let kids = 0;
 
-// A session cookie whose access token is signed with the given key, under the project's key id.
-function cookie(key: KeyObject, { left = 3600, alg = 'ES256' } = {}) {
+const ID = '11111111-2222-4333-8444-555555555555';
+const OTHER_ID = '99999999-2222-4333-8444-555555555555';
+interface TokenOptions { left?: number; alg?: string; id?: string | null; age?: number }
+
+// A session whose access token is signed with the given key, under the project's key id.
+function sessionOf(key: KeyObject, { left = 3600, alg = 'ES256', id = ID, age = 600 }: TokenOptions = {}) {
   kid = `k${++kids}`;
   const expires = Math.floor(Date.now() / 1000) + left;
   const signed = `${base64({ alg, kid })}.${base64({
     sub: 'u1',
     exp: expires,
+    iat: Math.floor(Date.now() / 1000) - age,
     user_role: 'owner',
     user_metadata: { full_name: 'Owner' },
+    ...(id === null ? {} : { session_id: id }),
   })}`;
   const signature = sign('sha256', Buffer.from(signed), { key, dsaEncoding: 'ieee-p1363' });
-  const session = {
+  return {
     access_token: `${signed}.${signature.toString('base64url')}`,
     refresh_token: 'refresh',
+    token_type: 'bearer',
+    expires_in: left,
     expires_at: expires,
     user: { id: 'u1' },
   };
-  return `sb-fake-auth-token=base64-${base64(session)}; moilolon-session=1`;
 }
+const sessionCookie = (session: unknown) => `sb-fake-auth-token=base64-${base64(session)}`;
+// The marker is the one home wrote before it had a value per session
+const cookie = (key: KeyObject, options?: TokenOptions) =>
+  `${sessionCookie(sessionOf(key, options))}; moilolon-session=1`;
 const good = () => cookie(project.privateKey);
 const expired = () => cookie(project.privateKey, { left: -10 });
 // Verified by asking Supabase for its user, not with the keys
@@ -70,6 +82,26 @@ async function ask(cookies: string, headers: Record<string, string> = {}) {
   });
   const response = await GET(current.testRequest);
   return { response, body: await response.json(), written: response.headers.getSetCookie() };
+}
+
+// The value of the marker a response writes, or `undefined` when it writes none.
+const markIn = (lines: string[]) => lines
+  .filter((line) => line.startsWith('moilolon-session='))
+  .map((line) => line.split(/[=;]/)[1])
+  .at(-1);
+
+// A sign-in that Supabase answers with this session, in a browser with the marker of another.
+async function signIn(session: ReturnType<typeof sessionOf>) {
+  failing.token = () => Response.json(session);
+  const response = await callback(new NextRequest('https://moilolon.com/auth/callback?code=abc', {
+    headers: {
+      cookie: `sb-fake-auth-token-code-verifier=base64-${base64('verifier')}; moilolon-session=old`,
+    },
+  }));
+  const lines = response.headers.getSetCookie();
+  assert.equal(response.headers.get('location'), '/');
+  assert.ok(lines.some((line) => line.startsWith('sb-fake-auth-token=base64-')), 'a session');
+  return { session, mark: markIn(lines) };
 }
 
 const realFetch = globalThis.fetch;
@@ -93,12 +125,117 @@ after(() => {
   globalThis.fetch = realFetch;
 });
 
+const MARK = /^[0-9a-f]{32}$/;
+const key = project.privateKey;
+
+describe('the mark of the session', () => {
+  it('is the same from the sign-in and from /api/session, also after a renewal', async () => {
+    const { session, mark } = await signIn(sessionOf(key));
+    assert.match(mark!, MARK);
+    assert.equal(markIn((await ask(sessionCookie(session))).written), mark);
+
+    const old = sessionOf(key, { left: -10 });
+    const renewed = sessionOf(key, { left: 7200 });
+    assert.notEqual(renewed.access_token, session.access_token);
+    let renewals = 0;
+    failing.token = () => {
+      renewals += 1;
+      return Response.json(renewed);
+    };
+    assert.equal(markIn((await ask(sessionCookie(old))).written), mark);
+    assert.equal(renewals, 1);
+  });
+
+  it('is written again after a renewal, by proxy.ts or here, and otherwise not', async () => {
+    const { session, mark } = await signIn(sessionOf(key));
+    const marker = `moilolon-session=${mark}`;
+    assert.deepEqual((await ask(`${sessionCookie(session)}; ${marker}`)).written, []);
+
+    const old = `${sessionCookie(sessionOf(key, { left: -10, age: 3610 }))}; ${marker}`;
+    const renewed = sessionOf(key, { age: 0 });
+    failing.token = () => Response.json(renewed);
+    assert.equal(markIn((await ask(old)).written), mark);
+
+    // As in production: proxy.ts renews, and the route is given the new token
+    const forwarded = await updateSession(
+      new NextRequest('https://moilolon.com/api/session', { headers: { cookie: old } }),
+    );
+    assert.ok(forwarded.cookies.has('sb-fake-auth-token'), 'renewed by proxy.ts');
+    failing.token = () => assert.fail('renewed twice');
+    const { written } = await ask(forwarded.headers.get('x-middleware-request-cookie')!);
+    assert.equal(markIn(written), mark);
+  });
+
+  it('is another for another session of the same person', async () => {
+    const first = await signIn(sessionOf(key));
+    const second = await signIn(sessionOf(key, { id: OTHER_ID }));
+    assert.match(second.mark!, MARK);
+    assert.notEqual(second.mark, first.mark);
+    assert.equal(markIn((await ask(sessionCookie(second.session))).written), second.mark);
+  });
+
+  it('holds nothing of the token, the session or the person', async () => {
+    const { session, mark } = await signIn(sessionOf(key));
+    const parts = session.access_token.split('.');
+    for (const secret of [ID, ID.replaceAll('-', ''), 'u1', 'refresh', ...parts]) {
+      assert.ok(!mark!.includes(secret) && !secret.includes(mark!), secret);
+    }
+  });
+
+  // The session is open, and the marker of the one before must not pass for its own
+  const unread: [string, () => ReturnType<typeof sessionOf>, typeof failing][] = [
+    ['the keys are unreachable', () => sessionOf(key), { keys: unreachable }],
+    ['the keys answer 429', () => sessionOf(key), { keys: fails(429) }],
+    ['the keys answer 500', () => sessionOf(key), { keys: fails(500) }],
+    ['the key is broken', () => sessionOf(key), { keys: () => Response.json({ keys: [{ kid, kty: 'EC' }] }) }],
+    ['the token is signed by another', () => sessionOf(forger.privateKey), {}],
+    ['the token has no session_id', () => sessionOf(key, { id: null }), {}],
+  ];
+  for (const [name, session, how] of unread) {
+    it(`is a random one after a sign-in when ${name}`, async () => {
+      const { mark: real } = await signIn(sessionOf(key));
+      const marks = [];
+      for (let time = 0; time < 2; time += 1) {
+        failing = { ...how };
+        marks.push((await signIn(session())).mark!);
+      }
+      for (const mark of marks) {
+        assert.match(mark, MARK);
+        assert.notEqual(mark, real);
+      }
+      assert.notEqual(marks[0], marks[1]);
+    });
+  }
+
+  it('is corrected by /api/session after a sign-in that could not read it', async () => {
+    const { mark: real } = await signIn(sessionOf(key));
+    failing = { keys: unreachable };
+    const { session, mark } = await signIn(sessionOf(key));
+    failing = {};
+    const { written } = await ask(`${sessionCookie(session)}; moilolon-session=${mark}`);
+    assert.equal(markIn(written), real);
+  });
+
+  it('stays as it came to /api/session without a session_id, and is random if none came', async () => {
+    const session = sessionCookie(sessionOf(key, { id: null }));
+    const { body, written } = await ask(`${session}; moilolon-session=${'a'.repeat(32)}`);
+    assert.equal(body.user.name, 'Owner');
+    assert.deepEqual(written, []);
+    const marks = [
+      markIn((await ask(session)).written)!,
+      markIn((await ask(`${session}; moilolon-session=`)).written)!,
+    ];
+    for (const mark of marks) assert.match(mark, MARK);
+    assert.notEqual(marks[0], marks[1]);
+  });
+});
+
 describe('GET /api/session', () => {
   it('says who holds a token the project signed', async () => {
     const { response, body, written } = await ask(good());
     assert.deepEqual(body, { user: { name: 'Owner', avatar: null, role: 'owner' } });
     assert.equal(written.length, 1);
-    assert.match(written[0], /^moilolon-session=1; .*Max-Age=34560000/);
+    assert.match(written[0], /^moilolon-session=[0-9a-f]{32}; .*Max-Age=34560000/);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.equal(response.headers.get('access-control-allow-origin'), 'https://dashboard.moilolon.com');
   });
