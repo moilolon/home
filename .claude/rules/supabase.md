@@ -13,8 +13,13 @@ each site (portfolio's server client).
   Portfolio's API routes write it as `service_role`, which bypasses RLS. The owner can read it
   (below).
 - `allowed_users`: who may sign in (`github_id`, the numeric GitHub id, `login`, `role`,
-  `created_at`). The row of the owner (`17927894`, role `owner`) comes with its migration. RLS
-  is on and the public roles have no grants; only `supabase_auth_admin` (the hooks) reads it.
+  `created_at`). The row of the owner (`17927894`, role `owner`) comes with its migration; any
+  other is added with a command and is never in this repository (*Roles and people*). RLS is on
+  and the public roles have no grants; only `supabase_auth_admin` (the hooks) reads it.
+- `roles`: the roles there are (`name`, one word in lowercase), today only `owner`. A foreign key
+  from `allowed_users.role` refuses any other, and does not let one that somebody has be deleted.
+  RLS is on, with no policy and no grant. It does not say what a role may read: the policy of each
+  table does, with the role written in it.
 - `public.before_user_created_hook(event jsonb)`: the `before_user_created` auth hook. It
   rejects a sign-up that is not GitHub or whose GitHub id (`user_metadata.provider_id`; at that
   point `identities` is empty) is not in `allowed_users`.
@@ -32,11 +37,11 @@ each site (portfolio's server client).
 - `anon`: nothing, anywhere.
 - `authenticated`: `SELECT` on `contact_messages`, only when the token carries
   `user_role` = `owner` (policy on `auth.jwt() ->> 'user_role'`). No insert, update or delete,
-  and nothing on `allowed_users`.
+  and nothing on `allowed_users` or `roles`. Any other role signs in and reads no message.
 - `supabase_auth_admin`: `SELECT` on `allowed_users` and `EXECUTE` on the two hooks.
 - `service_role`: server side only, with the `sb_secret_...` key (the legacy JWT `anon` /
   `service_role` keys are deprecated, do not use them). It bypasses RLS, but that is not a table
-  privilege: the migrations grant it nothing on `allowed_users`, which is managed by migrations,
+  privilege: the migrations grant it nothing on `allowed_users` or `roles`, which no site uses,
   and what else it holds comes from the project's default privileges (`verify.sql` reports it).
   It is imported only from server code (`src/app/api/`), never from a client component.
 
@@ -50,8 +55,10 @@ each site (portfolio's server client).
   Grant the public roles only what a site needs.
 - Every function that must not be called from outside (an auth hook, anything `SECURITY
   DEFINER`) fixes its `search_path`, and revokes `EXECUTE` from `anon`, `authenticated` and
-  `public` in the same migration. `supabase/supabase.test.ts` checks it, and that 001 and 002
-  are untouched.
+  `public` in the same migration. `supabase/supabase.test.ts` checks it, and that 001 to 004
+  are untouched: once a migration is applied, its hash goes there too.
+- `contact_messages` is the owner's alone. The same test fails when any migration has another
+  policy or grant on it, or a policy that names a role that is not in `roles`.
 - `supabase/.temp/` is the CLI's local state: git-ignored, never edited.
 
 ## Settings
@@ -68,14 +75,18 @@ each site (portfolio's server client).
 
 The coordinator or the owner applies, with the CLI (`npx supabase`, logged in as the owner,
 project linked with `supabase link --project-ref nuynybdrbkgzcihraywn`), and always shows
-first what is about to change:
+first what is about to change. `migration list`, `migration repair`, `db push` and `db query` go to
+the local database unless they carry `--remote`; and with no terminal, or run by an agent, what
+writes stops unless `--yes` is given:
 
 1. The SQL of the new migrations, and `supabase config diff` for the settings, are in the pull
    request before anything is applied.
-2. `supabase migration list`: local and remote must agree. A migration that was applied by hand
-   is not in the remote history; repair it (`supabase migration repair`) instead of pushing it
-   again.
-3. `supabase db push`: the functions and tables first.
+2. `supabase migration list --remote`: local and remote must agree, but for the new ones. A
+   migration that was applied by hand is not in the remote history; repair it
+   (`supabase migration repair --remote`) instead of pushing it again.
+3. `supabase db push --remote --dry-run`, which names what it would apply, and then without
+   `--dry-run`: the functions and tables first. Each migration is one transaction together with its
+   entry in the history: if a statement fails, nothing of that file stays.
 4. `supabase config push`. **Order:** the hooks are in place before GitHub is enabled, so there
    is never a moment when anyone can sign up. With the hooks not yet enabled, push with
    `[auth.external.github] enabled = false` first, then set it to `true` and push again.
@@ -90,12 +101,15 @@ first what is about to change:
       stops unless `--yes` is given. Only the linked project works: `--remote=<postgres url>` does
       not take several statements. Run the file whole, never a selection of it.
     - It checks the tables, columns, constraints, indexes, RLS and policies; what each role holds;
-      that `allowed_users` holds the owner of the migration and nobody else; that the code of both
-      hooks is that of the migration; that the sign-up function takes a listed GitHub id and
-      refuses the rest; that the token function gives a listed user their role and refuses the
-      rest; and that only a token with `user_role` = `owner` reads `contact_messages`.
+      that the only owner in `allowed_users` is that of the migration; that `roles` holds the roles
+      of the migrations and no other; that the code of both hooks is that of the migration; that the
+      sign-up function takes a listed GitHub id and refuses the rest; that the token function gives
+      a listed user their role and refuses the rest; and that only a token with `user_role` =
+      `owner` reads `contact_messages`.
     - The cases that need a row use what the database has, and never print it. A failure does not
       show the definition it found either, which could hold a value: read it with a query.
+    - It does not fail because of a person with another role: an `info` line says how many people
+      have each role, for the owner to compare.
     - With no message, no user with a GitHub identity or none with two, those cases are skipped: the
       code of the hooks and the expression of the policy are still compared with the migrations.
     - It does not see the settings of Auth (that the hooks are enabled, the providers):
@@ -120,21 +134,23 @@ they would show; they say so before anything runs, and see what it does not.
    ```sql
    SELECT p.prosrc FROM pg_proc p WHERE p.oid = 'auth.jwt()'::regprocedure;
    ```
-3. Which cases can be proved. Expected: both true; the count of a pass depends on it.
+3. Which cases can be proved. Expected: both true; the count of a pass depends on it. Anybody on
+   the list who has signed in will do.
    ```sql
    SELECT EXISTS (SELECT 1 FROM public.contact_messages) AS has_messages,
-   EXISTS (SELECT 1 FROM auth.identities i JOIN public.allowed_users u ON u.github_id::text = i.provider_id WHERE i.provider = 'github') AS owner_has_signed_in;
+   EXISTS (SELECT 1 FROM auth.identities i JOIN public.allowed_users u ON u.github_id::text = i.provider_id WHERE i.provider = 'github') AS somebody_has_signed_in;
    ```
 4. The roles. Expected: `anon` and `authenticated` false in both columns; `postgres` not a
    superuser, and `rolbypassrls` true.
    ```sql
    SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname IN ('anon', 'authenticated', 'postgres') ORDER BY 1;
    ```
-5. Owners and grants. Expected: `postgres` owns the four. In `acl`, besides `postgres` and
-   `service_role`: `authenticated=r` on `contact_messages`, `supabase_auth_admin=r` on
-   `allowed_users` and `supabase_auth_admin=X` on the hooks. Anything else stops the script.
+5. Owners and grants. Expected: `postgres` owns the five (four before 005). In `acl`, besides
+   `postgres` and `service_role`: `authenticated=r` on `contact_messages`,
+   `supabase_auth_admin=r` on `allowed_users`, nothing on `roles` and `supabase_auth_admin=X` on
+   the hooks. Anything else stops the script.
    ```sql
-   SELECT c.relname AS name, c.relowner::regrole::text AS owner, c.relacl::text AS acl FROM pg_class c WHERE c.oid IN ('public.contact_messages'::regclass, 'public.allowed_users'::regclass)
+   SELECT c.relname AS name, c.relowner::regrole::text AS owner, c.relacl::text AS acl FROM pg_class c WHERE c.oid IN (to_regclass('public.contact_messages'), to_regclass('public.allowed_users'), to_regclass('public.roles'))
    UNION ALL SELECT p.proname, p.proowner::regrole::text, p.proacl::text FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('before_user_created_hook', 'custom_access_token_hook');
    ```
 6. `SECURITY DEFINER` functions `anon` may execute, in any schema, and triggers. Expected: no row.
@@ -144,7 +160,7 @@ they would show; they say so before anything runs, and see what it does not.
    SELECT 'function' AS kind, p.oid::regprocedure::text AS name, p.prosecdef::text AS detail FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
    WHERE p.prosecdef AND p.prorettype NOT IN ('trigger'::regtype, 'event_trigger'::regtype) AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND has_schema_privilege('anon', n.oid, 'USAGE') AND has_function_privilege('anon', p.oid, 'EXECUTE')
    AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
-   UNION ALL SELECT 'trigger', t.tgrelid::regclass::text, t.tgname::text FROM pg_trigger t WHERE NOT t.tgisinternal AND t.tgrelid IN ('public.contact_messages'::regclass, 'public.allowed_users'::regclass);
+   UNION ALL SELECT 'trigger', t.tgrelid::regclass::text, t.tgname::text FROM pg_trigger t WHERE NOT t.tgisinternal AND t.tgrelid IN (to_regclass('public.contact_messages'), to_regclass('public.allowed_users'), to_regclass('public.roles'));
    ```
 
 ### What a pass looks like
@@ -152,16 +168,71 @@ they would show; they say so before anything runs, and see what it does not.
 All of this, and not only that there is no error:
 
 - Lines came back, and none starts with `FAILED`. An empty result is not a pass.
-- The last line is `info 54 checks passed, 6 skipped` when check 3 gave true twice. The other right
+- The last line is `info 58 checks passed, 6 skipped` when check 3 gave true twice. The other right
   results are partial, with the policy or the token hook compared by its text only: with messages
-  and no owner signed in, 52 and 8; with the owner signed in and no message, 49 and 11; with
-  neither, 47 and 13. Any other count is not a pass.
+  and nobody signed in, 56 and 8; with somebody signed in and no message, 53 and 11; with
+  neither, 51 and 13. A role or a person more changes none of them. Any other count is not a pass;
+  one check more and one skipped less, with no `skipped` line for "a user who is not listed", is
+  somebody whose row was removed and whose user is still in Supabase Auth.
 - The six skipped of the first are: a new message is pending with no attempts, and the token hook
   with a user who is not listed, two GitHub identities, another provider, an id that is not a
   number and an id too long.
 - `info the hooks run as supabase_auth_admin`, or `as postgres`; no other role.
-- `info triggers on contact_messages and allowed_users: none`, and the comments, `yes`.
+- `info people in allowed_users by role`: the people the owner knows of, `owner 1` among them.
+- `info triggers on contact_messages, allowed_users and roles: none`, and the comments, `yes`.
 
 A migration that adds or removes a check changes these counts here too.
 
-Nothing else reaches the project: no command that writes to it runs outside this procedure.
+## Roles and people
+
+**Add a role.** A pull request here, and then its label and its panels in dashboard:
+
+1. A migration, `NNN_add_<role>_role.sql`, with only
+   `INSERT INTO public.roles (name) VALUES ('<role>');`.
+2. In `verify.sql`, the line `the roles are those of the migrations`: the number of the migration
+   beside `005`, and the role in its place in alphabetical order. `npm test` says what is missing.
+3. It is applied as above.
+
+A role reads nothing by itself. A table it may read needs a policy with the role written in it,
+`= '<role>'` or `IN ('owner', '<role>')` as in 004, and its `GRANT`, in the migration of that table.
+
+**Add a person.** A command and not a migration: this repository is public, and the GitHub account
+of another person would stay in its history. The coordinator or the owner runs it, once the owner
+has said who and with which role:
+
+```sh
+GH_TOKEN=$(gh auth token --user moilolon) gh api 'users/<login>' -q .id
+npx supabase db query --remote "INSERT INTO public.allowed_users (github_id, login, role) VALUES (<id>, '<login>', '<role>')"
+```
+
+A role that does not exist is refused. Then run `verify.sql`, and they sign in at
+`moilolon.com/login`. Never give `owner` to a second person: the database takes it, they would read
+the messages, and only `verify.sql` says so.
+
+- **Change their role:** an `UPDATE` of `role` in their row. It counts from the next renewal of
+  their token, not at once.
+- **Remove them:** two steps, a `DELETE` of their row and then their user in Supabase Auth
+  (*Authentication*, *Users*). With the first alone they get no new token, but the one they have
+  lasts until it expires and their session cookie stays in their browser. The second has not been
+  tried on the project yet.
+
+## Undoing 005
+
+Only if it has to go. No row of `allowed_users` changes; the roles are free text again. Migrations
+that add roles after it go first. It is one statement, so it is done whole or not at all. Save it
+outside the repository, as `undo-005.sql`:
+
+```sql
+DO $undo$ BEGIN
+  ALTER TABLE public.allowed_users DROP CONSTRAINT allowed_users_role_fkey;
+  DROP TABLE public.roles;
+END $undo$;
+```
+
+1. `supabase db query --remote -f <path>/undo-005.sql`.
+2. `supabase migration repair --remote --status reverted 005`, which takes it out of the history.
+3. Revert its pull request, or the next `db push` applies it again. The `verify.sql` of before it
+   (`git show ac6f87b:supabase/verify.sql`) must pass, with its own counts: 54 and 6. It expects
+   nobody but the owner, so it fails while another person is on the list.
+
+Nothing else reaches the project: no command that writes to it runs outside these procedures.
