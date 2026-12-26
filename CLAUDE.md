@@ -11,10 +11,13 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
 
 ## Structure
 
-- `src/app/page.tsx` (the page, a `<Card>` per site; `half` and `tall` set how much of the grid it
-  takes), `src/app/layout.tsx` (the `<head>`, the metadata and Vercel Web Analytics and Speed
-  Insights), `src/app/globals.css`, `src/components/`, `src/lib/strings.ts` (the texts the page
-  shows, once per language, written by `<Text>` and shown by the CSS according to `<html lang>`;
+- `src/app/page.tsx` (the page, a `<SiteCard>` per site), `src/lib/cards.ts` (which cards there
+  are: one per site of `SITES` in `public/nav.js` but home, in that order, and the texts of each),
+  `src/components/site-card.tsx` (how a card is drawn, and the drawing of each; `half` and `tall`
+  set how much of the grid it takes), `src/components/frame.tsx` (the backdrop and the top bar of
+  every page; `shell.tsx` puts the box of `/login` and `/no-access` in it), `src/app/layout.tsx`
+  (the `<head>`, the metadata and Vercel Web Analytics and Speed Insights), `src/app/globals.css`,
+  the rest of `src/components/`, `src/lib/strings.ts` (the texts the page shows, once per language, written by `<Text>` and shown by the CSS according to `<html lang>`;
   the switcher's label is in `nav.js`, and the `<title>` and the meta descriptions are in English
   only), `src/lib/preferences.ts` (theme and language: the script inlined in `<head>` that sets
   them before the first paint, and saving them), `public/nav.js` and `public/favicon.svg`.
@@ -43,14 +46,17 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
   redraw it when what it shows changes.
 - **Adding a site:** first its host must be allowed in `@moilolon/auth` (`DEFAULT_ALLOWED_HOSTS`),
   which needs a release of that package and taking it here: without it the site has no sign-in, and
-  `src/lib/sites.test.ts` fails. Then its card in `src/app/page.tsx`, its texts in
-  `src/lib/strings.ts` and its entry in the `SITES` list of `public/nav.js`, written like the
-  others (one line, `id`, `title` and `url` in single quotes): `src/lib/sites.ts` reads it as text,
-  and the same test fails when it misses an entry. The test keeps no list of its own.
+  `src/lib/sites.test.ts` fails. Then its entry in the `SITES` list of `public/nav.js`, written
+  like the others (one line, `id`, `title` and `url` in single quotes): `src/lib/sites.ts` reads it
+  as text, and the same test fails when it misses an entry. The test keeps no list of its own. That
+  entry gives the site its card, with its name and its address. For a line of text and a drawing
+  too: its texts in `src/lib/strings.ts`, their ids in `CARD_TEXTS` (`src/lib/cards.ts`) and its
+  drawing in `src/components/site-card.tsx`, which the type check then asks for. An id of
+  `CARD_TEXTS` that is not in `SITES`, or a `nav.js` that cannot be read, fails the build.
 - `.github/workflows/checks.yml` (job `checks`, the status the `main` ruleset requires) runs on
   every pull request: lint, tests and build, `node --check public/nav.js` (the only check of that
-  file: it is outside lint and the build does not read it), and lychee `--offline` on the local
-  links and files of the page the build writes (`.next/server/app/index.html`), `public/nav.js`
+  file: it is outside lint, and the build only reads its `SITES`, as text), and lychee `--offline` on
+  the local links and files of the page the build writes (`.next/server/app/index.html`), `public/nav.js`
   and the README; and, with `next start`, that `/index.html` answers 200 with the same bytes as `/`.
 - `.github/workflows/links.yml` builds the page and checks with lychee that its links, those of
   `public/nav.js` and the README still answer: on the 1st of each month and on a pull request that

@@ -75,8 +75,9 @@ The site switcher open, with the three sites under the domain.
   [`@moilolon/auth`](https://github.com/moilolon/auth). Only these routes run a function; the
   page is still a file.
 - **Adding a site:** first its host must be allowed in `@moilolon/auth`, which needs a release
-  of that package and taking it here: without it the site has no sign-in. Then its card in
-  `src/app/page.tsx`, its texts in `src/lib/strings.ts` and its entry in `public/nav.js`.
+  of that package and taking it here: without it the site has no sign-in. Then its entry in
+  `public/nav.js`, which also gives it its card; its line of text and its drawing are optional, in
+  `src/lib/strings.ts`, `src/lib/cards.ts` and `src/components/site-card.tsx`.
 
 ---
 
