@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup as html } from 'react-dom/server';
 import ts from 'typescript';
-import { CARD_TEXTS, siteCards } from '../lib/cards.ts';
+import { CARD_TEXTS, siteCards, type DescribedId } from '../lib/cards.ts';
+import { sites } from '../lib/sites.ts';
+import type { TextId } from '../lib/strings.ts';
 
 const SRC = new URL('../', import.meta.url);
 
@@ -71,6 +73,21 @@ describe('a card', () => {
     }
   });
 
+  // The class of a drawing is not the id of its site, so which goes with which is written here. A
+  // new site needs no line, but until it has one its drawing is only known to be there.
+  it('has the drawing of its own site', () => {
+    const drawings: Partial<Record<DescribedId, string>> = {
+      portfolio: 'portfolio',
+      dashboard: 'chart',
+    };
+    for (const card of siteCards()) {
+      const own = card.described && drawings[card.described];
+      if (!own) continue;
+      const { drawing } = parts(html(createElement(SiteCard, card)));
+      assert.ok(drawing.startsWith(`<div class="art ${own}" `), `${card.name} has another drawing`);
+    }
+  });
+
   it('with no texts is a low one, with its address and its name', () => {
     const address = 'new.moilolon.com';
     const card = { href: `https://${address}`, address, name: 'New', described: null };
@@ -99,6 +116,18 @@ describe('the frame', () => {
     }
   });
 
+  it('has the lights and the grid in the backdrop', () => {
+    const lights = ['glow one', 'glow two', 'mesh'].map((name) => `<span class="${name}"></span>`);
+    assert.ok(drawn.includes(`<div class="backdrop" aria-hidden="true">${lights.join('')}</div>`));
+  });
+
+  it('has in its top bar a link to the front page, for when nav.js does not load', () => {
+    const link = '<a href="/">moilolon</a>';
+    assert.ok(drawn.includes(
+      `<header class="top"><moilolon-nav current="home">${link}</moilolon-nav>`,
+    ));
+  });
+
   it('is around every page of home', async () => {
     const [before] = drawn.split('<main>');
     const pages = {
@@ -108,6 +137,52 @@ describe('the frame', () => {
     };
     for (const [path, page] of Object.entries(pages)) {
       assert.ok(html(page).startsWith(`${before}<main>`), `${path} is not in the frame`);
+    }
+  });
+});
+
+describe('the box of /login and /no-access', () => {
+  const text = (id: TextId) => html(createElement(Text, { id }));
+  const login = async (query: Record<string, string> = {}) => (
+    html(await Login({ searchParams: Promise.resolve(query) }))
+  );
+
+  // What is in the only box of `page`, and what is under it
+  function box(page: string) {
+    const found = /<main><section class="notice">(.*?)<\/section>(.*?)<\/main>/.exec(page);
+    assert.ok(found, `no box: ${page}`);
+    const [, inside, under] = found;
+    return { inside, under };
+  }
+
+  it('has the button of the sign-in', async () => {
+    const { inside } = box(await login());
+    const form = /<form ([^>]*)>(.*?)<\/form>/.exec(inside);
+    assert.ok(form, 'no form');
+    const [, attributes, content] = form;
+    assert.match(attributes, /\bmethod="post"/);
+    assert.match(attributes, /\baction="\/auth\/signin"/);
+    assert.match(content, /<button [^>]*type="submit"/);
+    assert.ok(content.includes(text('login.button')));
+  });
+
+  it('says that there is no access, and has the way back', () => {
+    const { inside, under } = box(html(createElement(NoAccess)));
+    assert.ok(inside.includes(`<h1>${text('noAccess.title')}</h1>`));
+    assert.ok(inside.includes(`<p>${text('noAccess.text')}</p>`));
+    assert.ok(inside.includes(`<a class="action" href="/">${text('home.back')}</a>`));
+    assert.equal(under, '');
+  });
+
+  it('has under the sign-in the way back to the site it was asked from, or to home', async () => {
+    const back = (href: string, label: string) => (
+      `<a class="back" href="${href}"><span aria-hidden="true">← </span>${label}</a>`
+    );
+    assert.equal(box(await login()).under, back('/', text('home.back')));
+    for (const { id, title, url } of sites()) {
+      if (id === 'home') continue;
+      const { under } = box(await login({ next: new URL('/private', url).href }));
+      assert.equal(under, back(url, `${text('site.back')} ${title}`));
     }
   });
 });
