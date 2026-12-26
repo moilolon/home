@@ -6,8 +6,8 @@ import { LANGS } from '@/lib/strings';
 
 // The language and theme buttons. Their state is on <html>, set before the first paint by the
 // script in <head>; which language button is current is the CSS's job, so nothing flashes.
-// Their names are texts read aloud and not seen, never `hidden` nor `aria-hidden`: with those,
-// browsers join the two languages in the name.
+// Their names are texts read aloud and not seen, never `hidden`, `aria-hidden` nor `inert`: the
+// name then joins the two languages, or is empty in the theme button.
 export function Controls() {
   return (
     <nav className="controls">
