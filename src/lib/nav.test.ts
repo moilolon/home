@@ -88,31 +88,6 @@ class Element {
     return this.all().find((node) => selector === node.tag || selector === `.${node.className}`);
   }
 
-  // The HTML the switcher is written with: tags, attributes in double quotes and text
-  set innerHTML(html: string) {
-    this.children = [];
-    const open: Element[] = [this];
-    for (const [, end, tag, written, empty, text] of html.matchAll(
-      /<(\/?)([\w-]+)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*(\/?)>|([^<]+)/g,
-    )) {
-      if (text !== undefined) {
-        open[0].textContent += text.trim();
-      } else if (end) {
-        open.shift();
-      } else {
-        const node = Object.assign(new Element(), { tag });
-        for (const [, name, value = ''] of written.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) {
-          if (name === 'class') node.className = value;
-          else if (name === 'hidden') node.hidden = true;
-          else if (name === 'href' || name === 'type') node[name] = value;
-          else node.setAttribute(name, value);
-        }
-        open[0].append(node);
-        if (!empty) open.unshift(node);
-      }
-    }
-  }
-
   // From this element up, out of the shadow trees, as an event goes.
   path(): Element[] {
     return [this, ...((this.parent ?? this.host)?.path() ?? [])];
