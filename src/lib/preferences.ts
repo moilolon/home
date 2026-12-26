@@ -30,6 +30,7 @@ export const initScript = `(function () {
   root.dataset.theme = theme;
 })();`;
 
+// The theme in use lives on <html>, in data-theme.
 export function readTheme(): Theme {
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 }
@@ -58,14 +59,4 @@ export function choose(key: 'lang' | 'theme', value: string) {
   } catch {
     // No storage: the choice holds for this visit only
   }
-}
-
-// The theme in use lives on <html>, in data-theme.
-export function subscribe(onChange: () => void) {
-  const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['data-theme'],
-  });
-  return () => observer.disconnect();
 }

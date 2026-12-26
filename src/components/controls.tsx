@@ -1,8 +1,7 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
 import { Text } from '@/components/text';
-import { choose, readTheme, subscribe } from '@/lib/preferences';
+import { choose, readTheme } from '@/lib/preferences';
 import { LANGS } from '@/lib/strings';
 
 // The language and theme buttons. Their state is on <html>, set before the first paint by the
@@ -10,8 +9,6 @@ import { LANGS } from '@/lib/strings';
 // Their names are texts read aloud and not seen, never `hidden` nor `aria-hidden`: with those,
 // browsers join the two languages in the name.
 export function Controls() {
-  const theme = useSyncExternalStore(subscribe, readTheme, () => 'dark' as const);
-
   return (
     <nav className="controls">
       <div className="switch" id="lang" role="group" aria-labelledby="language-name">
@@ -25,7 +22,7 @@ export function Controls() {
       <button
         className="icon-button"
         id="theme"
-        onClick={() => choose('theme', theme === 'dark' ? 'light' : 'dark')}
+        onClick={() => choose('theme', readTheme() === 'dark' ? 'light' : 'dark')}
       >
         <span className="sr-only"><Text id="theme" /></span>
         <svg className="sun" viewBox="0 0 24 24" aria-hidden="true">
