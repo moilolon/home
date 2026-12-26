@@ -44,14 +44,23 @@
   const LOGOUT = `${HOME}/logout`;
   const SESSION = `${HOME}/api/session`;
 
-  // The box of both menus. Each adds the side it hangs from, its width and its gap.
-  const PANEL = `
+  // What both menus look like, from the selectors of each: the box, closed and open, the mark under
+  // the pointer of what is in it, and the ring of the focus. `own` is what only one has: the side it
+  // hangs from, its width and its gap.
+  const menuStyles = ({ control, panel, item, own }) => `
+    ${panel} {
       position: absolute; top: calc(100% + 8px); z-index: 1000;
       display: grid; padding: 6px; border-radius: 12px;
       background: var(--moilolon-nav-surface, Canvas); color: var(--moilolon-nav-text, CanvasText);
       border: 1px solid var(--moilolon-nav-border, color-mix(in srgb, CanvasText 16%, transparent));
       box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
-      font: 500 14px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: 0; text-align: left;`;
+      font: 500 14px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: 0; text-align: left;
+      ${own}
+    }
+    ${panel}[hidden] { display: none; }
+    ${item}:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+    ${control}:focus-visible, ${item}:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  `;
 
   const STYLES = `
     :host { position: relative; display: inline-block; font: inherit; color: inherit; white-space: nowrap; }
@@ -61,18 +70,13 @@
       padding: 0.2em 0.45em; margin: 0 -0.45em; border-radius: 8px;
     }
     button:hover, button[aria-expanded="true"] { background: color-mix(in srgb, currentColor 10%, transparent); }
-    button:focus-visible, a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
     button svg { width: 0.9em; height: 0.9em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0.6; transition: transform 0.15s; }
     button[aria-expanded="true"] svg { transform: rotate(180deg); }
-    .panel {${PANEL}
-      left: -0.45em; min-width: 220px; gap: 2px;
-    }
-    .panel[hidden] { display: none; }
     .switcher { display: contents; }
     a { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1px 12px; padding: 8px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
-    a:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
     .host { grid-column: 1; font: 400 12px ui-monospace, "Cascadia Code", Consolas, monospace; opacity: 0.6; }
     .here { grid-column: 2; grid-row: 1 / span 2; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: 0.7; }
+    ${menuStyles({ control: 'button', panel: '.panel', item: 'a', own: 'left: -0.45em; min-width: 220px; gap: 2px;' })}
   `;
 
   const lang = () => ((document.documentElement.lang || 'en').slice(0, 2) === 'es' ? 'es' : 'en');
@@ -132,17 +136,12 @@
       background: var(--moilolon-account-background, transparent); backdrop-filter: blur(10px);
     }
     .control:hover, .control[aria-expanded="true"] { border-color: var(--moilolon-account-border-hover, color-mix(in srgb, currentColor 36%, transparent)); }
-    .control:focus-visible, .menu button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
     .control svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
     .control img { display: block; width: 100%; height: 100%; object-fit: cover; }
-    .menu {${PANEL}
-      right: 0; min-width: 180px; gap: 4px;
-    }
-    .menu[hidden] { display: none; }
     .name { padding: 8px 10px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     form { display: grid; margin: 0; }
     .menu button { all: unset; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
-    .menu button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+    ${menuStyles({ control: '.control', panel: '.menu', item: '.menu button', own: 'right: 0; min-width: 180px; gap: 4px;' })}
   `;
 
   // The elements in the page, which draw their words again when its language changes.
@@ -201,8 +200,7 @@
       return personIcon();
     }
     if (url.protocol !== 'https:') return personIcon();
-    const image = document.createElement('img');
-    image.alt = '';
+    const image = make('img', { alt: '' });
     image.addEventListener('error', () => image.replaceWith(personIcon()));
     image.src = url.href;
     return image;
@@ -212,10 +210,8 @@
     connectedCallback() {
       if (!this.shadowRoot) {
         const root = this.attachShadow({ mode: 'open' });
-        const style = document.createElement('style');
-        style.textContent = ACCOUNT_STYLES;
-        this.holder = document.createElement('div');
-        root.append(style, this.holder);
+        this.holder = make('div');
+        root.append(make('style', { textContent: ACCOUNT_STYLES }), this.holder);
         this.refit = () => this.fit();
       }
       this.popup?.listen();
@@ -283,8 +279,7 @@
     draw() {
       const text = ACCOUNT[lang()];
       if (!user) {
-        const link = document.createElement('a');
-        link.className = 'control';
+        const link = make('a', { className: 'control' });
         // The address of the page may have changed since the button was drawn.
         const aim = () => { link.href = loginUrl(); };
         ['pointerdown', 'focus', 'click'].forEach((type) => link.addEventListener(type, aim));
@@ -304,28 +299,15 @@
         return;
       }
 
-      const control = document.createElement('button');
-      control.type = 'button';
-      control.className = 'control';
+      const control = make('button', { type: 'button', className: 'control' });
       control.append(avatar(user.avatar));
 
-      const menu = document.createElement('div');
-      menu.className = 'menu';
-      const name = document.createElement('span');
-      name.className = 'name';
-      name.textContent = user.name;
-      const form = document.createElement('form');
-      form.method = 'post';
-      form.action = LOGOUT;
-      const next = document.createElement('input');
-      next.type = 'hidden';
-      next.name = 'next';
-      next.value = location.href;
-      const out = document.createElement('button');
-      out.type = 'submit';
-      out.textContent = text.out;
+      const menu = make('div', { className: 'menu' });
+      const form = make('form', { method: 'post', action: LOGOUT });
+      const next = make('input', { type: 'hidden', name: 'next', value: location.href });
+      const out = make('button', { type: 'submit', textContent: text.out });
       form.append(next, out);
-      menu.append(name, form);
+      menu.append(make('span', { className: 'name', textContent: user.name }), form);
 
       // The address of the page may have changed since the menu was drawn.
       control.addEventListener('click', () => { next.value = location.href; });
