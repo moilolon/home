@@ -220,8 +220,25 @@ describe('the name', () => {
     assert.deepEqual(pointed(/<div [^>]*id="lang"[^>]*>/), { en: 'Language', es: 'Idioma' });
   });
 
+  it('of the language switch is the one of a group', () => {
+    assert.match(page, /<div [^>]*id="lang"[^>]* role="group"/);
+  });
+
+  // Something hidden around the text would hide it too
+  it('of the language switch is the first thing in it, with nothing around', () => {
+    assert.match(page, /<div [^>]*id="lang"[^>]*><span class="sr-only" id="language-name">/);
+  });
+
   it('of the grid is the word of each language', () => {
     assert.deepEqual(pointed(/<section class="bento"[^>]*>/), { en: 'Sites', es: 'Sitios' });
+  });
+
+  // The children of the grid are laid out and animated by position
+  it('of the grid is right before it, not one of its children', () => {
+    const text = html(createElement(Text, { id: 'sites' }));
+    assert.ok(page.includes(
+      `<span class="sr-only" id="sites-name">${text}</span><section class="bento"`,
+    ));
   });
 
   it('of the theme button is the text inside it', () => {
