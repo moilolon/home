@@ -113,6 +113,7 @@ async function load({ cookie = '', user = null, lang = 'en', bare = false, curre
   const body = new Element();
   const window = new Element();
   let changed = () => {};
+  let observers = 0;
 
   const page = Object.assign(new Element(), {
     cookie,
@@ -142,7 +143,11 @@ async function load({ cookie = '', user = null, lang = 'en', bare = false, curre
     return element;
   };
   class Observer {
-    constructor(callback: () => void) { changed = callback; }
+    constructor(callback: () => void) {
+      changed = callback;
+      observers += 1;
+    }
+
     observe() {}
   }
   const location = new URL('https://dashboard.moilolon.com/groceries?x=1');
@@ -183,12 +188,14 @@ async function load({ cookie = '', user = null, lang = 'en', bare = false, curre
   return {
     requests,
     page,
+    location,
     window,
     body,
     add,
     send,
     settle,
     controls,
+    observers: () => observers,
     find: (tag: string) => body.all().filter((element) => element.tag === tag),
     speak(next: string) {
       page.documentElement.lang = next;
@@ -370,6 +377,33 @@ describe('nav.js account button', () => {
     assert.deepEqual(state(), [false, 'true', 1]);
   });
 
+  it('listens to the page only while it is in it, and closes with a click outside again', async () => {
+    const { page, body, controls, find, send } = await load({ cookie: signedIn, user: owner });
+    const [button] = controls();
+    const [account] = find('moilolon-account');
+    const [nav] = find('moilolon-nav');
+    // Only the account's own listener is counted
+    nav.remove();
+    const listening = () => (page.listeners.click ?? []).length;
+    const isOpen = () => button.getAttribute('aria-expanded') === 'true';
+    assert.equal(listening(), 1);
+    account.remove();
+    assert.equal(listening(), 0);
+    body.append(account);
+    assert.equal(listening(), 1);
+    send(button, 'click');
+    assert.equal(isOpen(), true);
+    send(body, 'click');
+    assert.equal(isOpen(), false);
+  });
+
+  it('comes back to the address the page has when the menu is opened', async () => {
+    const { controls, find, send, location } = await load({ cookie: signedIn, user: owner });
+    location.href = 'https://dashboard.moilolon.com/recipes';
+    send(controls()[0], 'click');
+    assert.equal(find('input')[0].value, 'https://dashboard.moilolon.com/recipes');
+  });
+
   it('opens and closes the menu: click, Escape back to the button, click outside', async () => {
     const page = await load({ cookie: signedIn, user: owner });
     const [button] = page.controls();
@@ -399,6 +433,7 @@ describe('nav.js account button', () => {
     // The corners the round button leaves
     page.send(account, 'click');
     assert.equal(button.getAttribute('aria-expanded'), 'true');
+    assert.equal(page.send(button, 'keydown', { key: 'Tab' }), true, 'only its Escape is kept');
     assert.equal(page.send(button, 'keydown', { key: 'Escape' }), false);
     assert.equal(button.getAttribute('aria-expanded'), 'false');
   });
@@ -594,6 +629,25 @@ describe('nav.js switcher', () => {
     speak('es');
     assert.equal(button.getAttribute('aria-label'), 'Dashboards. Cambiar de sitio');
     assert.deepEqual(texts(button), ['Dashboards']);
+  });
+
+  it('is not drawn again while it is out of the page, nor is the account', async () => {
+    const page = await switcher({ bare: false });
+    const [account] = page.find('moilolon-account');
+    const [link] = page.controls();
+    page.element.remove();
+    account.remove();
+    page.speak('es');
+    assert.equal(page.button.getAttribute('aria-label'), 'Dashboards. Switch site');
+    assert.equal(link.title, 'Sign in');
+    assert.equal(account.shadowRoot!.querySelector('.control'), link);
+  });
+
+  it('watches the language of the page once, for however many elements', async () => {
+    const page = await switcher({ bare: false });
+    page.add('moilolon-nav');
+    page.add('moilolon-account');
+    assert.equal(page.observers(), 1);
   });
 
   // What only a real browser lays out: the stylesheet text is all this fake page can hold.
