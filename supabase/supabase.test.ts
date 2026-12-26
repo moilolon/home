@@ -31,12 +31,13 @@ describe('migrations', () => {
     });
   });
 
-  it('001 to 004 are the ones already applied to the project', () => {
+  it('001 to 005 are the ones applied to the project', () => {
     const hash = (name: string) => createHash('sha256').update(sql.get(name)!).digest('hex');
     assert.equal(hash(files[0]), 'a74bcbac05e23bd4e6f37f237a65ac6a57f35159ab8a47dcbbdd7cf16a3064bf');
     assert.equal(hash(files[1]), '99188f1bfe9f203e333318947bb51bee8a374083f1723bbd1e6b2f4b9ceb00bd');
     assert.equal(hash(files[2]), '9c6288a655c4e56d75564f70ab6fbd80f0a20fa040189c4fb5dd4f42f4e67472');
     assert.equal(hash(files[3]), 'ebd6057a02f27d1b18296860e1f7f001b2003c497397888d0154665e1313f93d');
+    assert.equal(hash(files[4]), '57ac970fc0943e2ed74a92c210b03d9219b7d8d90b8b0f28ae6403beff965967');
   });
 
   it('revoke execute from the public roles on every function they create', () => {
@@ -91,10 +92,16 @@ describe('migrations', () => {
   });
 
   it('give contact_messages to nobody else, whatever migration comes later', () => {
+    // code() takes out what follows a --, also inside a string: SQL after it would not be looked at
+    for (const [name, text] of sql) {
+      assert.doesNotMatch(text, /\/\*|^\s*(?!--)\S.*--/m, `${name}: a comment is written with -- and on its own line`);
+      assert.doesNotMatch(text, /^\s*--.*['"$].*;/m, `${name}: this may be the end of a string, and not a comment`);
+    }
     const statements = [...sql.values()].flatMap((text) => code(text).split(';'))
       .map((statement) => statement.replaceAll('"', '').replace(/\s+/g, ' ').trim().toLowerCase());
-    // These say nothing of who reaches the table. Any other statement that names it must be below
-    const harmless = /^(?:create table|create (?:unique )?index|comment on|alter table (?:public\.)?contact_messages (?:enable row level security$|add column [^,]*$))/;
+    // These say nothing of who reaches the table. Any other statement that names it must be below,
+    // a copy of it (CREATE TABLE … AS) among them
+    const harmless = /^(?:create table (?:if not exists )?(?:public\.)?contact_messages \(|create (?:unique )?index|comment on|alter table (?:public\.)?contact_messages (?:enable row level security$|add column [^,]*$))/;
     assert.deepEqual(statements.filter((statement) => /\bcontact_messages\b/.test(statement) && !harmless.test(statement)), [
       'revoke all on contact_messages from anon, authenticated',
       'grant select, insert, update, delete on contact_messages to service_role',
@@ -102,9 +109,10 @@ describe('migrations', () => {
       'drop policy if exists contact_messages_owner_select on public.contact_messages',
       'create policy contact_messages_owner_select on public.contact_messages for select to authenticated using ((select auth.jwt() ->> \'user_role\') = \'owner\')',
     ]);
-    // The ways to reach it without its name
+    // The ways to reach it without its name, also inside a DO block. The last one writes a name in
+    // Unicode escapes
     for (const statement of statements) {
-      assert.doesNotMatch(statement, /\bon all tables\b|\bdefault privileges\b|\bbypassrls\b|\bsecurity definer\b|\bexecute (?!on\b)|^grant (?!.* on )/);
+      assert.doesNotMatch(statement, /\bon all tables\b|\bdefault privileges\b|\bbypassrls\b|\bsecurity definer\b|\bexecute (?!on\b)|\bgrant (?!.* on )|\balter group\b|\bin (?:role|group)\b|\bu&/);
     }
   });
 
@@ -188,6 +196,13 @@ describe('verify.sql', () => {
     assert.ok(given.length > 0 && said.length > 0 && raised.length > 0);
     for (const value of given) assert.doesNotMatch(value.replace(/\bwhen\b[\s\S]*?\bthen\b/gi, ''), real);
     for (const value of said) assert.doesNotMatch(value, real);
+    // Of the people on the list, only how many there are; and an id, only inside its hash
+    const count = /\(select count\(\*\) from public\.allowed_users u where u\.role = r\.name\)/gi;
+    assert.equal(said.join(';').match(count)?.length, 1, 'the info line that counts the people of each role');
+    assert.doesNotMatch(said.join(';').replace(count, ''), /\b(?:allowed_users|contact_messages|identities|github_id|login)\b/i);
+    const compares = statements.slice(0, statements.search(/\blisted\s*:=/)).replace(/sha256\(convert_to\(format\([^()]*\)/gi, '');
+    assert.doesNotMatch(compares, /\bgithub_id\b/i);
+    assert.doesNotMatch(statements, /\blogin\b/i);
     // The claims of a failure are written in the script
     for (const value of raised) assert.doesNotMatch(value.replace('chk.claims', ''), real);
     assert.match(statements, /^set\s+local\s+client_min_messages\s*=/im);
@@ -254,9 +269,21 @@ describe('verify.sql', () => {
     assert.equal(signInFailure({ message }), 'no-access');
   });
 
-  it('expects the roles of the migrations', () => {
-    const line = `'the roles are those of the migrations', '${rolesOf(migrations).join(', ')}'`;
-    assert.ok(text.includes(line), `verify.sql must have ${line}`);
+  it('keeps the checks of roles, with what they expect', () => {
+    // As Postgres reads it: two strings with only a line break between them are one
+    const joined = text.replace(/'\s*\n\s*'/g, '').replace(/\s+/g, ' ');
+    for (const [name, expected] of [
+      ['roles is a table with row-level security on and no policy', 'r, logged, rls on, 0 policies'],
+      ['roles has its column, its primary key and the shape of a name, and nothing else', 'name text not null; roles_name_is_one_word CHECK ((name ~ \'\'^[a-z]+$\'\'::text)); roles_pkey PRIMARY KEY (name)'],
+      ['nobody else holds anything on roles', 'nobody'],
+      ['the roles are those of the migrations', rolesOf(migrations).join(', ')],
+      ['allowed_users has its primary key, the key to roles and no other constraint', 'allowed_users_pkey PRIMARY KEY (github_id); allowed_users_role_fkey FOREIGN KEY (role) REFERENCES public.roles(name)'],
+    ]) {
+      const [before, after] = joined.split(`', '${name}', '${expected}',`);
+      assert.ok(after, `verify.sql must have '${name}', '${expected}'`);
+      assert.match(before, /\('(?:\d{3}, )*005(?:, \d{3})*$/);
+      assert.match(after, /^\s*\(SELECT\b/, `${name}: it must be read from the database`);
+    }
   });
 
   it('holds no real id, name or email', () => {
