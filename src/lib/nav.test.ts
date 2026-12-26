@@ -517,6 +517,22 @@ describe('nav.js switcher', () => {
     }
   });
 
+  it('listens to the page only while it is in it, and comes back closed', async () => {
+    const { page, body, element, button, send, isOpen } = await switcher();
+    const listening = () => (page.listeners.click ?? []).length;
+    assert.equal(listening(), 1);
+    send(button, 'click');
+    element.remove();
+    assert.equal(listening(), 0);
+    body.append(element);
+    assert.equal(listening(), 1);
+    assert.equal(isOpen(), false);
+    send(button, 'click');
+    assert.equal(isOpen(), true);
+    send(body, 'click');
+    assert.equal(isOpen(), false);
+  });
+
   it('is not open at the same time as the account', async () => {
     const page = await switcher({ bare: false, cookie: signedIn, user: owner });
     const [account] = page.controls();

@@ -39,6 +39,15 @@
   const LOGOUT = `${HOME}/logout`;
   const SESSION = `${HOME}/api/session`;
 
+  // The box of both menus. Each adds the side it hangs from, its width and its gap.
+  const PANEL = `
+      position: absolute; top: calc(100% + 8px); z-index: 1000;
+      display: grid; padding: 6px; border-radius: 12px;
+      background: var(--moilolon-nav-surface, Canvas); color: var(--moilolon-nav-text, CanvasText);
+      border: 1px solid var(--moilolon-nav-border, color-mix(in srgb, CanvasText 16%, transparent));
+      box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+      font: 500 14px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: 0; text-align: left;`;
+
   const STYLES = `
     :host { position: relative; display: inline-block; font: inherit; color: inherit; white-space: nowrap; }
     button {
@@ -50,15 +59,11 @@
     button:focus-visible, a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
     button svg { width: 0.9em; height: 0.9em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0.6; transition: transform 0.15s; }
     button[aria-expanded="true"] svg { transform: rotate(180deg); }
-    .panel {
-      position: absolute; top: calc(100% + 8px); left: -0.45em; z-index: 1000; min-width: 220px;
-      display: grid; gap: 2px; padding: 6px; border-radius: 12px;
-      background: var(--moilolon-nav-surface, Canvas); color: var(--moilolon-nav-text, CanvasText);
-      border: 1px solid var(--moilolon-nav-border, color-mix(in srgb, CanvasText 16%, transparent));
-      box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
-      font: 500 14px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: 0; text-align: left;
+    .panel {${PANEL}
+      left: -0.45em; min-width: 220px; gap: 2px;
     }
     .panel[hidden] { display: none; }
+    .switcher { display: contents; }
     a { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1px 12px; padding: 8px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
     a:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
     .host { grid-column: 1; font: 400 12px ui-monospace, "Cascadia Code", Consolas, monospace; opacity: 0.6; }
@@ -81,6 +86,37 @@
     return svg;
   };
 
+  // What both menus do: `button` opens and closes `panel`, a click out of `owner` closes it, and so
+  // does Escape, back to the button. `owner` holds the two; `toggled` hears every opening and
+  // closing. The page is only listened to between listen() and release(), which also closes the
+  // panel, so that an element does not come back open.
+  const popup = (owner, button, panel, toggled = () => {}) => {
+    const open = (show) => {
+      panel.hidden = !show;
+      button.setAttribute('aria-expanded', String(show));
+      toggled(show);
+    };
+    const outside = (event) => { if (!event.composedPath().includes(owner)) open(false); };
+
+    panel.hidden = true;
+    button.setAttribute('aria-haspopup', 'true');
+    button.setAttribute('aria-expanded', 'false');
+    button.addEventListener('click', () => open(panel.hidden));
+    owner.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || panel.hidden) return;
+      open(false);
+      button.focus();
+    });
+
+    return {
+      listen: () => document.addEventListener('click', outside),
+      release: () => {
+        document.removeEventListener('click', outside);
+        open(false);
+      },
+    };
+  };
+
   const ACCOUNT_STYLES = `
     :host { position: relative; display: inline-block; width: 36px; height: 36px; flex: none; vertical-align: middle; }
     :host([hidden]) { display: none; }
@@ -94,13 +130,8 @@
     .control:focus-visible, .menu button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
     .control svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
     .control img { display: block; width: 100%; height: 100%; object-fit: cover; }
-    .menu {
-      position: absolute; top: calc(100% + 8px); right: 0; z-index: 1000; min-width: 180px;
-      display: grid; gap: 4px; padding: 6px; border-radius: 12px;
-      background: var(--moilolon-nav-surface, Canvas); color: var(--moilolon-nav-text, CanvasText);
-      border: 1px solid var(--moilolon-nav-border, color-mix(in srgb, CanvasText 16%, transparent));
-      box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
-      font: 500 14px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: 0; text-align: left;
+    .menu {${PANEL}
+      right: 0; min-width: 180px; gap: 4px;
     }
     .menu[hidden] { display: none; }
     .name { padding: 8px 10px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -178,16 +209,9 @@
         style.textContent = ACCOUNT_STYLES;
         this.holder = document.createElement('div');
         root.append(style, this.holder);
-        this.addEventListener('keydown', (event) => {
-          if (event.key !== 'Escape' || !this.menu || this.menu.hidden) return;
-          event.stopPropagation();
-          this.open(false);
-          this.control.focus();
-        });
-        this.outside = (event) => { if (!event.composedPath().includes(this)) this.open(false); };
         this.refit = () => this.fit();
       }
-      document.addEventListener('click', this.outside);
+      this.popup?.listen();
       accounts.add(this);
       this.draw();
       watchLanguage();
@@ -195,22 +219,17 @@
     }
 
     disconnectedCallback() {
-      document.removeEventListener('click', this.outside);
-      // Closed, so that it does not come back open and without its resize listener.
-      this.open(false);
+      this.popup?.release();
       accounts.delete(this);
     }
 
-    open(show) {
-      if (!this.menu) return;
-      this.menu.hidden = !show;
-      this.control.setAttribute('aria-expanded', String(show));
+    toggled(show) {
       if (!show) {
         window.removeEventListener('resize', this.refit);
         return;
       }
       this.fit();
-      // The window may narrow with the menu open; the same listener is only added once.
+      // The window may narrow with the menu open.
       window.addEventListener('resize', this.refit);
     }
 
@@ -281,13 +300,10 @@
       const control = document.createElement('button');
       control.type = 'button';
       control.className = 'control';
-      control.setAttribute('aria-haspopup', 'true');
-      control.setAttribute('aria-expanded', 'false');
       control.append(avatar(user.avatar));
 
       const menu = document.createElement('div');
       menu.className = 'menu';
-      menu.hidden = true;
       const name = document.createElement('span');
       name.className = 'name';
       name.textContent = user.name;
@@ -304,10 +320,14 @@
       form.append(next, out);
       menu.append(name, form);
 
-      control.addEventListener('click', () => {
-        next.value = location.href;
-        this.open(menu.hidden);
+      // The address of the page may have changed since the menu was drawn.
+      control.addEventListener('click', () => { next.value = location.href; });
+      // The Escape that closes this menu is not for the page too.
+      this.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !menu.hidden) event.stopPropagation();
       });
+      this.popup = popup(this, control, menu, (show) => this.toggled(show));
+      this.popup.listen();
       this.control = control;
       this.menu = menu;
       this.out = out;
@@ -318,20 +338,21 @@
 
   class MoilolonNav extends HTMLElement {
     connectedCallback() {
-      if (this.shadowRoot) return;
+      if (this.shadowRoot) {
+        this.popup.listen();
+        return;
+      }
       const current = SITES.find((site) => site.id === this.getAttribute('current')) || SITES[0];
       const root = this.attachShadow({ mode: 'open' });
       const style = make('style', { textContent: STYLES });
 
       const button = make('button', { type: 'button' });
-      button.setAttribute('aria-haspopup', 'true');
-      button.setAttribute('aria-expanded', 'false');
       button.append(
         make('span', { textContent: current.title }),
         icon(['path', { d: 'm6 9 6 6 6-6' }]),
       );
 
-      const panel = make('nav', { className: 'panel', hidden: true });
+      const panel = make('nav', { className: 'panel' });
       panel.append(...SITES.map((site) => {
         const link = make('a', { href: site.url });
         link.append(
@@ -344,28 +365,25 @@
         }
         return link;
       }));
-      root.append(style, button, panel);
+      // The menu closes with a click beside the button, where the element may be wider than it: what
+      // holds the two takes no room of its own.
+      const holder = make('div', { className: 'switcher' });
+      holder.append(button, panel);
+      root.append(style, holder);
 
       const label = () => LABEL[(document.documentElement.lang || 'en').slice(0, 2)] || LABEL.en;
-      const open = (show) => {
-        panel.hidden = !show;
-        button.setAttribute('aria-expanded', String(show));
-      };
       button.setAttribute('aria-label', `${current.title}. ${label()}`);
       button.addEventListener('click', () => {
         // The page may have changed language since the element was drawn.
         button.setAttribute('aria-label', `${current.title}. ${label()}`);
         panel.setAttribute('aria-label', label());
-        open(panel.hidden);
       });
-      document.addEventListener('click', (event) => {
-        if (!event.composedPath().some((node) => node === button || node === panel)) open(false);
-      });
-      this.addEventListener('keydown', (event) => {
-        if (event.key !== 'Escape' || panel.hidden) return;
-        open(false);
-        button.focus();
-      });
+      this.popup = popup(holder, button, panel);
+      this.popup.listen();
+    }
+
+    disconnectedCallback() {
+      this.popup.release();
     }
   }
 
