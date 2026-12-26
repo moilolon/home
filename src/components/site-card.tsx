@@ -21,11 +21,12 @@ const DRAWINGS: Record<DescribedId, ReactNode> = {
   ),
 };
 
-// The card of a site: its drawing, its address, its name and a line of text.
+// The card of a site: its drawing, its address, its name and a line of text. With no drawing it is
+// not `tall`: the room would be empty.
 export function SiteCard({ href, address, name, described }: SiteCardData) {
   const texts = described && CARD_TEXTS[described];
   return (
-    <Card className="half tall" href={href}>
+    <Card className={described ? 'half tall' : 'half'} href={href}>
       {described && DRAWINGS[described]}
       <div className="body">
         <span className="kicker">{address}</span>
