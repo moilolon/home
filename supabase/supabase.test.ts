@@ -15,24 +15,28 @@ const sql = new Map(files.map((name) => [name, read(new URL(name, migrationsDir)
 // Statements without their comments, to look at what the SQL does and not at what it says.
 const code = (text: string) => text.replace(/--.*$/gm, '');
 
+// The roles the migrations add, in alphabetical order. One added in another way fails here
+const rolesOf = (text: string) => {
+  const inserts = [...text.matchAll(/insert\s+into\s+public\.roles\s*\(name\)\s*values\s*((?:\(\s*'[a-z]+'\s*\)[\s,]*)+);/gi)];
+  assert.equal(inserts.length, text.match(/\binto\s+(?:public\.)?roles\b/gi)?.length, 'a role is added with INSERT INTO public.roles (name) VALUES (…);');
+  return inserts.flatMap(([, values]) => [...values.matchAll(/'([a-z]+)'/g)].map(([, name]) => name)).sort();
+};
+
 describe('migrations', () => {
   it('keep their names and their order, with no number missing or repeated', () => {
-    assert.deepEqual(files, [
-      '001_create_contact_messages_table.sql',
-      '002_add_attempts_to_contact_messages.sql',
-      '003_create_allowed_users_and_auth_hooks.sql',
-      '004_allow_owner_to_read_contact_messages.sql',
-    ]);
+    assert.ok(files.length >= 5);
     files.forEach((name, index) => {
       assert.match(name, /^\d{3}_[a-z0-9_]+\.sql$/);
       assert.equal(Number(name.slice(0, 3)), index + 1);
     });
   });
 
-  it('001 and 002 are the ones already applied to the project', () => {
+  it('001 to 004 are the ones already applied to the project', () => {
     const hash = (name: string) => createHash('sha256').update(sql.get(name)!).digest('hex');
     assert.equal(hash(files[0]), 'a74bcbac05e23bd4e6f37f237a65ac6a57f35159ab8a47dcbbdd7cf16a3064bf');
     assert.equal(hash(files[1]), '99188f1bfe9f203e333318947bb51bee8a374083f1723bbd1e6b2f4b9ceb00bd');
+    assert.equal(hash(files[2]), '9c6288a655c4e56d75564f70ab6fbd80f0a20fa040189c4fb5dd4f42f4e67472');
+    assert.equal(hash(files[3]), 'ebd6057a02f27d1b18296860e1f7f001b2003c497397888d0154665e1313f93d');
   });
 
   it('revoke execute from the public roles on every function they create', () => {
@@ -84,6 +88,48 @@ describe('migrations', () => {
       ['select', 'authenticated'],
     ]);
     assert.match(text, /auth\.jwt\(\)\s*->>\s*'user_role'\)\s*=\s*'owner'/i);
+  });
+
+  it('give contact_messages to nobody else, whatever migration comes later', () => {
+    const statements = [...sql.values()].flatMap((text) => code(text).split(';'))
+      .map((statement) => statement.replaceAll('"', '').replace(/\s+/g, ' ').trim().toLowerCase());
+    // These say nothing of who reaches the table. Any other statement that names it must be below
+    const harmless = /^(?:create table|create (?:unique )?index|comment on|alter table (?:public\.)?contact_messages (?:enable row level security$|add column [^,]*$))/;
+    assert.deepEqual(statements.filter((statement) => /\bcontact_messages\b/.test(statement) && !harmless.test(statement)), [
+      'revoke all on contact_messages from anon, authenticated',
+      'grant select, insert, update, delete on contact_messages to service_role',
+      'grant select on public.contact_messages to authenticated',
+      'drop policy if exists contact_messages_owner_select on public.contact_messages',
+      'create policy contact_messages_owner_select on public.contact_messages for select to authenticated using ((select auth.jwt() ->> \'user_role\') = \'owner\')',
+    ]);
+    // The ways to reach it without its name
+    for (const statement of statements) {
+      assert.doesNotMatch(statement, /\bon all tables\b|\bdefault privileges\b|\bbypassrls\b|\bsecurity definer\b|\bexecute (?!on\b)|^grant (?!.* on )/);
+    }
+  });
+
+  it('keep roles closed to everybody, and let nobody have a role that is not in it', () => {
+    const text = code(sql.get(files[4])!);
+    assert.match(text, /alter\s+table\s+public\.roles\s+enable\s+row\s+level\s+security/i);
+    assert.match(text, /revoke\s+all\s+on\s+public\.roles\s+from\s+anon\s*,\s*authenticated\s*,\s*public\b/i);
+    assert.match(text, /alter\s+table\s+public\.allowed_users\s+add\s+constraint\s+\w+\s+foreign\s+key\s*\(role\)\s+references\s+public\.roles\s*\(name\)\s*;/i);
+    assert.ok(rolesOf(text).includes('owner'));
+    const all = [...sql.values()].map(code).join('\n').replaceAll('"', '');
+    assert.doesNotMatch(all, /\b(?:grant|policy)\b[^;]*\son\s[^;]*\broles\b/i);
+  });
+
+  it('name in their policies only roles that exist', () => {
+    const all = [...sql.values()].map(code).join('\n');
+    const roles = rolesOf(all);
+    const policies = (all.match(/\b(?:create|alter)\s+policy\b[^;]*/gi) ?? []).join(';');
+    const uses = [...policies.matchAll(/'user_role'[\s)]*(?:=\s*('[^']*')|in\s*\(([^)]*)\))/gi)];
+    assert.ok(uses.length > 0);
+    assert.equal(uses.length, policies.match(/'user_role'/gi)!.length, 'a policy compares user_role with = \'role\' or IN (\'role\', …)');
+    for (const [, one, several] of uses) {
+      for (const [, name] of (one ?? several).matchAll(/'([^']*)'/g)) {
+        assert.ok(roles.includes(name), `${name} is not a role of the migrations`);
+      }
+    }
   });
 });
 
@@ -206,6 +252,11 @@ describe('verify.sql', () => {
     const [, message] = text.match(/'message'\s*,\s*'([^']*)'/)!;
     assert.ok(migrations.includes(`'message', '${message}'`));
     assert.equal(signInFailure({ message }), 'no-access');
+  });
+
+  it('expects the roles of the migrations', () => {
+    const line = `'the roles are those of the migrations', '${rolesOf(migrations).join(', ')}'`;
+    assert.ok(text.includes(line), `verify.sql must have ${line}`);
   });
 
   it('holds no real id, name or email', () => {
