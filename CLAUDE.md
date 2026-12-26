@@ -14,13 +14,16 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
 - `src/app/page.tsx` (the page, a `<SiteCard>` per site), `src/lib/cards.ts` (which cards there
   are: one per site of `SITES` in `public/nav.js` but home, in that order, and the texts of each),
   `src/components/site-card.tsx` (how a card is drawn, and the drawing of each; `half` and `tall`
-  set how much of the grid it takes), `src/components/frame.tsx` (the backdrop and the top bar of
-  every page; `shell.tsx` puts the box of `/login` and `/no-access` in it), `src/app/layout.tsx`
-  (the `<head>`, the metadata and Vercel Web Analytics and Speed Insights), `src/app/globals.css`,
-  the rest of `src/components/`, `src/lib/strings.ts` (the texts the page shows, once per language, written by `<Text>` and shown by the CSS according to `<html lang>`;
-  the switcher's label is in `nav.js`, and the `<title>` and the meta descriptions are in English
-  only), `src/lib/preferences.ts` (theme and language: the script inlined in `<head>` that sets
-  them before the first paint, and saving them), `public/nav.js` and `public/favicon.svg`.
+  set how much of the grid it takes, and only one with a drawing is `tall`),
+  `src/components/frame.tsx` (the backdrop and the top bar of the front page, `/login` and
+  `/no-access`; `shell.tsx` puts the box of the last two in it, and the 404 is Next.js's own,
+  without it), `src/app/layout.tsx` (the `<head>`, the metadata and Vercel Web Analytics and Speed
+  Insights), `src/app/globals.css`, the rest of `src/components/`, `src/lib/strings.ts` (the texts
+  the page shows, once per language, written by `<Text>` and shown by the CSS according to
+  `<html lang>`; the switcher's label is in `nav.js`, and the `<title>` and the meta descriptions
+  are in English only), `src/lib/preferences.ts` (theme and language: the script inlined in
+  `<head>` that sets them before the first paint, and saving them), `public/nav.js` and
+  `public/favicon.svg`.
 - `npm run dev` serves it, and `npm run lint`, `npm test` and `npm run build` are what the checks
   run. Lint is ESLint Stylistic as in portfolio, and `public/nav.js` is outside it: it is served
   byte for byte.
@@ -50,14 +53,21 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
   like the others (one line, `id`, `title` and `url` in single quotes): `src/lib/sites.ts` reads it
   as text, and the same test fails when it misses an entry. The test keeps no list of its own. That
   entry gives the site its card, with its name and its address. For a line of text and a drawing
-  too: its texts in `src/lib/strings.ts`, their ids in `CARD_TEXTS` (`src/lib/cards.ts`) and its
-  drawing in `src/components/site-card.tsx`, which the type check then asks for. An id of
-  `CARD_TEXTS` that is not in `SITES`, or a `nav.js` that cannot be read, fails the build.
+  too: its texts in `src/lib/strings.ts` (`<name>.title` and `<name>.text`, in both languages),
+  their ids in `CARD_TEXTS` (`src/lib/cards.ts`) and its drawing in
+  `src/components/site-card.tsx`, which the type check then asks for. That title is what the card
+  shows instead of the name of `SITES`, which the switcher keeps showing: to rename a site, change
+  both (`src/lib/cards.test.ts` fails when the English title is not that name). An id of
+  `CARD_TEXTS` that is not in `SITES`, or a `nav.js` that cannot be read, fails the build. No test
+  has to change: they take the sites from `SITES` and `CARD_TEXTS`.
+- `src/components/pages.test.ts` draws the cards, the frame and the pages in Node, with hooks that
+  compile the JSX and resolve `@/`; there is no browser in it, so it sees the HTML and not the CSS.
 - `.github/workflows/checks.yml` (job `checks`, the status the `main` ruleset requires) runs on
-  every pull request: lint, tests and build, `node --check public/nav.js` (the only check of that
-  file: it is outside lint, and the build only reads its `SITES`, as text), and lychee `--offline` on
-  the local links and files of the page the build writes (`.next/server/app/index.html`), `public/nav.js`
-  and the README; and, with `next start`, that `/index.html` answers 200 with the same bytes as `/`.
+  every pull request: lint, tests and build, `node --check public/nav.js` (that file is outside
+  lint, and the build only reads its `SITES`, as text; `src/lib/nav.test.ts` runs it), and lychee
+  `--offline` on the local links and files of the page the build writes
+  (`.next/server/app/index.html`), `public/nav.js` and the README; and, with `next start`, that
+  `/index.html` answers 200 with the same bytes as `/`.
 - `.github/workflows/links.yml` builds the page and checks with lychee that its links, those of
   `public/nav.js` and the README still answer: on the 1st of each month and on a pull request that
   touches `src/`, them or itself. A link that cannot be checked (a request-only host) goes in
