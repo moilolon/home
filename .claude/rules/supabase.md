@@ -55,8 +55,11 @@ each site (portfolio's server client).
   Grant the public roles only what a site needs.
 - Every function that must not be called from outside (an auth hook, anything `SECURITY
   DEFINER`) fixes its `search_path`, and revokes `EXECUTE` from `anon`, `authenticated` and
-  `public` in the same migration. `supabase/supabase.test.ts` checks it, and that 001 to 004
-  are untouched: once a migration is applied, its hash goes there too.
+  `public` in the same migration. `supabase/supabase.test.ts` checks it, and that 001 to 005
+  are untouched. The hash of a new migration goes there in its own pull request, once reviewed and
+  before it is applied; right before applying it, the hash of the file is compared with that one:
+  `tr -d '\r' < <file> | sha256sum`, because Git on Windows may write it with CRLF. A comment in a
+  migration is written with `--` and on its own line.
 - `contact_messages` is the owner's alone. The same test fails when any migration has another
   policy or grant on it, or a policy that names a role that is not in `roles`.
 - `supabase/.temp/` is the CLI's local state: git-ignored, never edited.
@@ -77,7 +80,13 @@ The coordinator or the owner applies, with the CLI (`npx supabase`, logged in as
 project linked with `supabase link --project-ref nuynybdrbkgzcihraywn`), and always shows
 first what is about to change. `migration list`, `migration repair`, `db push` and `db query` go to
 the local database unless they carry `--remote`; and with no terminal, or run by an agent, what
-writes stops unless `--yes` is given:
+writes stops unless `--yes` is given.
+
+**A migration is applied and verified before its pull request is merged**, from its branch.
+Supabase's GitHub app runs on every push to `main` and, if *Deploy to production* is on in the
+project's settings, applies what is not in the history: a merge that comes first would apply it with
+nobody checking. What is already in the history it leaves alone. Between applying and that merge,
+nothing else is merged: `main` would not have a file the history names, and the app's run would fail.
 
 1. The SQL of the new migrations, and `supabase config diff` for the settings, are in the pull
    request before anything is applied.
@@ -191,10 +200,18 @@ A migration that adds or removes a check changes these counts here too.
    `INSERT INTO public.roles (name) VALUES ('<role>');`.
 2. In `verify.sql`, the line `the roles are those of the migrations`: the number of the migration
    beside `005`, and the role in its place in alphabetical order. `npm test` says what is missing.
-3. It is applied as above.
+3. Its hash in `supabase.test.ts`, and the role in *What is in it*, here.
+4. It is applied and verified as above, and only then merged.
 
 A role reads nothing by itself. A table it may read needs a policy with the role written in it,
 `= '<role>'` or `IN ('owner', '<role>')` as in 004, and its `GRANT`, in the migration of that table.
+
+**Remove a role.** Not done yet, and it needs a change to the tests besides its migration
+(`DELETE FROM public.roles WHERE name = '<role>';`, once nobody has it and no policy names it) and the
+line of `verify.sql`. In `supabase.test.ts`, `rolesOf` only adds up the `INSERT`s: it has to take out
+the names of each such `DELETE`, in the order of the migrations, or the test goes on asking
+`verify.sql` for the role. And `name in their policies only roles that exist` reads every policy ever
+written: it has to leave out those a later migration drops or replaces.
 
 **Add a person.** A command and not a migration: this repository is public, and the GitHub account
 of another person would stay in its history. The coordinator or the owner runs it, once the owner
@@ -231,8 +248,10 @@ END $undo$;
 
 1. `supabase db query --remote -f <path>/undo-005.sql`.
 2. `supabase migration repair --remote --status reverted 005`, which takes it out of the history.
-3. Revert its pull request, or the next `db push` applies it again. The `verify.sql` of before it
-   (`git show ac6f87b:supabase/verify.sql`) must pass, with its own counts: 54 and 6. It expects
-   nobody but the owner, so it fails while another person is on the list.
+3. Revert its pull request. Until then the next `db push`, or the next merge to `main` (Supabase's
+   GitHub app, *Applying*), applies it again: nothing else is merged before the revert. The
+   `verify.sql` of before it (`git show ac6f87b:supabase/verify.sql`) must pass, with its own counts:
+   54 and 6. It expects nobody but the owner, so it fails while another person is on the list.
 
-Nothing else reaches the project: no command that writes to it runs outside these procedures.
+Nobody runs a command that writes to the project outside these procedures. The one thing that may
+write to it by itself is Supabase's GitHub app, on a push to `main` (*Applying*).
