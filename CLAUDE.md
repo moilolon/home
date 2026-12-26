@@ -92,6 +92,13 @@ move it, and keep its URL:
 
 `current` is the site's id in `SITES`; the inner content shows if the file does not load.
 
+Its menu and the account's share `popup` (opening, closing, Escape, a click outside, and listening
+to the page only while the element is in it) and `PANEL` (the style of the box): what is fixed in
+one is fixed in both. Two things are the account's alone: its Escape does not go on to the page, and
+its menu is moved to stay inside the window. The names of both follow `<html lang>` at once
+(`draw()` of each element). Everything is built with `createElement`: the fake page of
+`src/lib/nav.test.ts` reads no HTML.
+
 It also defines `<moilolon-account>`, a round button for the right end of a site's bar (home
 puts it after the theme button, in `src/components/controls.tsx`): without a session a person
 icon that links to the login, with one the GitHub avatar (only ever the `src` of an image, from

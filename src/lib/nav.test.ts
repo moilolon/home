@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { sites } from './sites.ts';
 
 const source = readFileSync(new URL('../../public/nav.js', import.meta.url), 'utf8');
 
@@ -32,6 +33,7 @@ class Element {
   style: Record<string, string> = {};
   box: Partial<Record<'left' | 'right' | 'top' | 'bottom' | 'height', number>> = {};
   shadowRoot: Element | null = null;
+  host: Element | null = null;
 
   append(...nodes: Element[]) {
     for (const node of nodes) {
@@ -77,10 +79,18 @@ class Element {
 
   attachShadow() {
     const root = new Element();
-    const parts: Record<string, Element> = { 'button': new Element(), '.panel': new Element() };
-    Object.assign(root, { querySelector: (selector: string) => parts[selector] });
+    root.host = this;
     this.shadowRoot = root;
     return root;
+  }
+
+  querySelector(selector: string) {
+    return this.all().find((node) => selector === node.tag || selector === `.${node.className}`);
+  }
+
+  // From this element up, out of the shadow trees, as an event goes.
+  path(): Element[] {
+    return [this, ...((this.parent ?? this.host)?.path() ?? [])];
   }
 
   // Every element below, shadow trees included.
@@ -91,11 +101,12 @@ class Element {
 }
 
 // Runs public/nav.js against a fake page of dashboard.
-async function load({ cookie = '', user = null, lang = 'en', bare = false }: {
+async function load({ cookie = '', user = null, lang = 'en', bare = false, current = 'dashboard' }: {
   cookie?: string;
   user?: { name: string; avatar: string | null } | null;
   lang?: string;
   bare?: boolean;
+  current?: string;
 } = {}) {
   const requests: [string, unknown][] = [];
   const types: Record<string, new () => Element> = {};
@@ -126,6 +137,7 @@ async function load({ cookie = '', user = null, lang = 'en', bare = false }: {
   };
   const add = (tag: string) => {
     const element = page.createElement(tag);
+    if (tag === 'moilolon-nav') element.setAttribute('current', current);
     body.append(element);
     return element;
   };
@@ -149,6 +161,22 @@ async function load({ cookie = '', user = null, lang = 'en', bare = false }: {
     source,
   )(Element, registry, page, location, fetch, Observer, window);
 
+  // An event as a browser sends it: from the element up to the page, unless something stops it.
+  // Whether it got there.
+  const send = (from: Element, type: string, event: Record<string, unknown> = {}) => {
+    const path = from.path();
+    if (path.at(-1) === body) path.push(page);
+    let stopped = false;
+    const stopPropagation = () => {
+      stopped = true;
+    };
+    for (const node of path) {
+      node.emit(type, { composedPath: () => path, stopPropagation, ...event });
+      if (stopped) return false;
+    }
+    return path.at(-1) === page;
+  };
+
   const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
   await settle();
   const controls = () => body.all().filter((element) => element.className === 'control');
@@ -156,7 +184,9 @@ async function load({ cookie = '', user = null, lang = 'en', bare = false }: {
     requests,
     page,
     window,
+    body,
     add,
+    send,
     settle,
     controls,
     find: (tag: string) => body.all().filter((element) => element.tag === tag),
@@ -340,14 +370,6 @@ describe('nav.js account button', () => {
     assert.deepEqual(state(), [false, 'true', 1]);
   });
 
-  // What only a real browser lays out: the stylesheet text is all this fake page can hold.
-  it('keeps the name of the switcher on one line', async () => {
-    const page = await load();
-    const [root] = page.find('moilolon-nav').map((element) => element.shadowRoot!);
-    const styles = (root as unknown as { innerHTML: string }).innerHTML;
-    assert.match(styles, /:host \{[^}]*white-space: nowrap;[^}]*\}/);
-  });
-
   it('opens and closes the menu: click, Escape back to the button, click outside', async () => {
     const page = await load({ cookie: signedIn, user: owner });
     const [button] = page.controls();
@@ -368,6 +390,19 @@ describe('nav.js account button', () => {
     assert.deepEqual(state(), [true, 'false']);
   });
 
+  it('keeps its Escape from the page, and its menu open with a click on itself', async () => {
+    const page = await load({ cookie: signedIn, user: owner });
+    const [button] = page.controls();
+    const [account] = page.find('moilolon-account');
+    assert.equal(page.send(button, 'keydown', { key: 'Escape' }), true, 'closed, it is not its own');
+    page.send(button, 'click');
+    // The corners the round button leaves
+    page.send(account, 'click');
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    assert.equal(page.send(button, 'keydown', { key: 'Escape' }), false);
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+  });
+
   it('keeps the person icon for an avatar that is not https or does not load', async () => {
     for (const avatar of [null, 'http://example.com/a.png', 'javascript:alert(1)', 'data:,x']) {
       const page = await load({ cookie: signedIn, user: { name: 'n', avatar } });
@@ -382,5 +417,178 @@ describe('nav.js account button', () => {
   it('stays a link to sign in when the cookie is there and nobody is signed in', async () => {
     const page = await load({ cookie: signedIn });
     assert.equal(page.controls()[0].tag, 'a');
+  });
+});
+
+describe('nav.js switcher', () => {
+  // The parts of the switcher of a page, and what they show
+  async function switcher(options: Parameters<typeof load>[0] = {}) {
+    const page = await load({ bare: true, ...options });
+    const [element] = page.find('moilolon-nav');
+    const root = element.shadowRoot!;
+    const button = root.querySelector('button')!;
+    const panel = root.querySelector('nav')!;
+    const links = panel.all().filter((node) => node.tag === 'a');
+    return {
+      ...page,
+      element,
+      button,
+      panel,
+      links,
+      styles: root.querySelector('style')!.textContent,
+      isOpen() {
+        assert.equal(button.getAttribute('aria-expanded'), String(!panel.hidden));
+        return !panel.hidden;
+      },
+    };
+  }
+  const texts = (node: Element) => (
+    [node, ...node.all()].map((one) => one.textContent).filter(Boolean)
+  );
+
+  it('is a closed button that says it has a menu', async () => {
+    const { button, isOpen } = await switcher();
+    assert.equal(isOpen(), false);
+    assert.equal(button.type, 'button');
+    assert.equal(button.getAttribute('aria-haspopup'), 'true');
+    assert.equal(button.querySelector('svg')!.getAttribute('aria-hidden'), 'true');
+  });
+
+  it('opens and closes with its button', async () => {
+    const { button, send, isOpen } = await switcher();
+    for (const open of [true, false, true]) {
+      send(button, 'click');
+      assert.equal(isOpen(), open);
+    }
+  });
+
+  it('closes with Escape, back to the button, and only when it is open', async () => {
+    const { button, links, send, isOpen } = await switcher();
+    send(button, 'keydown', { key: 'Escape' });
+    assert.equal(button.focused, false);
+    for (const from of [button, links[1]]) {
+      button.focused = false;
+      send(button, 'click');
+      send(from, 'keydown', { key: 'Tab' });
+      assert.equal(isOpen(), true);
+      // Unlike the account's, this Escape goes on to the page
+      assert.equal(send(from, 'keydown', { key: 'Escape' }), true);
+      assert.equal(isOpen(), false);
+      assert.equal(button.focused, true);
+    }
+  });
+
+  it('closes with a click outside, and not with one in its menu', async () => {
+    const { body, element, button, panel, links, send, isOpen } = await switcher();
+    // The element itself is outside: on dashboard it is wider than its button
+    for (const outside of [body, element]) {
+      send(button, 'click');
+      for (const inside of [panel, links[0]]) {
+        send(inside, 'click');
+        assert.equal(isOpen(), true);
+      }
+      send(outside, 'click');
+      assert.equal(isOpen(), false);
+    }
+  });
+
+  it('listens to the page only while it is in it, and comes back closed', async () => {
+    const { page, body, element, button, send, isOpen } = await switcher();
+    const listening = () => (page.listeners.click ?? []).length;
+    assert.equal(listening(), 1);
+    send(button, 'click');
+    element.remove();
+    assert.equal(listening(), 0);
+    body.append(element);
+    assert.equal(listening(), 1);
+    assert.equal(isOpen(), false);
+    send(button, 'click');
+    assert.equal(isOpen(), true);
+    send(body, 'click');
+    assert.equal(isOpen(), false);
+  });
+
+  it('is not open at the same time as the account', async () => {
+    const page = await switcher({ bare: false, cookie: signedIn, user: owner });
+    const [account] = page.controls();
+    const accountOpen = () => account.getAttribute('aria-expanded') === 'true';
+    page.send(page.button, 'click');
+    page.send(account, 'click');
+    assert.deepEqual([page.isOpen(), accountOpen()], [false, true]);
+    page.send(page.button, 'click');
+    assert.deepEqual([page.isOpen(), accountOpen()], [true, false]);
+  });
+
+  it('has a link to every site, with its name and its host', async () => {
+    const { links } = await switcher();
+    assert.ok(links.length > 1);
+    assert.deepEqual(
+      links.map((link) => [link.href, ...texts(link)]),
+      sites().map(({ url, title }) => [url, title, new URL(url).host]),
+    );
+  });
+
+  it('shows the site it is in, and marks its link and no other', async () => {
+    for (const site of [...sites(), { ...sites()[0], id: 'unknown' }]) {
+      const { button, links } = await switcher({ current: site.id });
+      assert.deepEqual(texts(button), [site.title]);
+      const marked = links.filter((link) => link.getAttribute('aria-current') === 'page');
+      assert.deepEqual(marked.map((link) => link.href), [site.url], site.id);
+      const dotted = links.filter((link) => link.querySelector('.here'));
+      assert.deepEqual(dotted, marked, site.id);
+    }
+  });
+
+  it('has the name of the site and what it does, in the language of the page', async () => {
+    for (const [lang, words] of [
+      ['en', 'Switch site'],
+      ['es', 'Cambiar de sitio'],
+      ['es-ES', 'Cambiar de sitio'],
+      ['fr', 'Switch site'],
+      ['', 'Switch site'],
+    ]) {
+      const { button, panel, send } = await switcher({ lang });
+      assert.equal(button.getAttribute('aria-label'), `Dashboards. ${words}`, lang);
+      send(button, 'click');
+      assert.equal(button.getAttribute('aria-label'), `Dashboards. ${words}`, lang);
+      assert.equal(panel.getAttribute('aria-label'), words, lang);
+    }
+  });
+
+  it('opens with its names in the language the page has changed to', async () => {
+    const { button, panel, send, speak } = await switcher({ lang: 'es' });
+    speak('en');
+    send(button, 'click');
+    assert.equal(button.getAttribute('aria-label'), 'Dashboards. Switch site');
+    assert.equal(panel.getAttribute('aria-label'), 'Switch site');
+  });
+
+  it('changes its names with the language of the page, closed or open', async () => {
+    for (const open of [false, true]) {
+      const { button, panel, send, speak, isOpen } = await switcher({ lang: 'es' });
+      if (open) send(button, 'click');
+      speak('en');
+      assert.equal(button.getAttribute('aria-label'), 'Dashboards. Switch site');
+      assert.equal(panel.getAttribute('aria-label'), 'Switch site');
+      assert.equal(isOpen(), open);
+    }
+  });
+
+  it('follows the language with an account beside it, and comes back in the new one', async () => {
+    const { element, body, button, controls, speak } = await switcher({ bare: false, lang: 'es' });
+    element.remove();
+    speak('en');
+    assert.equal(controls()[0].title, 'Sign in');
+    body.append(element);
+    assert.equal(button.getAttribute('aria-label'), 'Dashboards. Switch site');
+    speak('es');
+    assert.equal(button.getAttribute('aria-label'), 'Dashboards. Cambiar de sitio');
+    assert.equal(controls()[0].title, 'Entrar');
+  });
+
+  // What only a real browser lays out: the stylesheet text is all this fake page can hold.
+  it('keeps its name on one line', async () => {
+    const { styles } = await switcher();
+    assert.match(styles, /:host \{[^}]*white-space: nowrap;[^}]*\}/);
   });
 });
