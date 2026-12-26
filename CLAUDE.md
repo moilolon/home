@@ -60,8 +60,13 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
   both (`src/lib/cards.test.ts` fails when the English title is not that name). An id of
   `CARD_TEXTS` that is not in `SITES`, or a `nav.js` that cannot be read, fails the build. No test
   has to change: they take the sites from `SITES` and `CARD_TEXTS`.
+- The names of the language switch, the theme button and the grid are texts too: a `<Text>` in a
+  `.sr-only`, inside the button or pointed to with `aria-labelledby`. Never hide one with
+  `display: none`, `hidden`, `aria-hidden` or `inert`: a name pointed to then joins the two
+  languages, and the theme button, whose text is inside it, is left with no name.
 - `src/components/pages.test.ts` draws the cards, the frame and the pages in Node, with hooks that
   compile the JSX and resolve `@/`; there is no browser in it, so it sees the HTML and not the CSS.
+  `src/app/globals.test.ts` reads, as text, the rules of `globals.css` those names depend on.
 - `.github/workflows/checks.yml` (job `checks`, the status the `main` ruleset requires) runs on
   every pull request: lint, tests and build, `node --check public/nav.js` (that file is outside
   lint, and the build only reads its `SITES`, as text; `src/lib/nav.test.ts` runs it), and lychee

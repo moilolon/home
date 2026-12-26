@@ -10,7 +10,7 @@ import { renderToStaticMarkup as html } from 'react-dom/server';
 import ts from 'typescript';
 import { CARD_TEXTS, siteCards, type DescribedId } from '../lib/cards.ts';
 import { sites } from '../lib/sites.ts';
-import type { TextId } from '../lib/strings.ts';
+import { LANGS, type Lang, type TextId } from '../lib/strings.ts';
 
 const SRC = new URL('../', import.meta.url);
 
@@ -184,6 +184,71 @@ describe('the box of /login and /no-access', () => {
       const { under } = box(await login({ next: new URL('/private', url).href }));
       assert.equal(under, back(url, `${text('site.back')} ${title}`));
     }
+  });
+});
+
+// The names a screen reader says. A browser takes them from the texts of the page, so what is
+// checked here is what gives it a single word: one text, that it can read, once per language.
+describe('the name', () => {
+  const UNREADABLE = /\s(hidden|inert|aria-hidden)\b/;
+  const page = html(createElement(Home));
+
+  // What the text at the start of `drawn` says in each language. It is one that is not seen, with
+  // `id` if something points to it.
+  function names(drawn: string, id = '') {
+    const [open] = /^<span [^>]*>/.exec(drawn) ?? assert.fail(`no text: ${drawn}`);
+    assert.equal(open, `<span class="sr-only"${id && ` id="${id}"`}>`);
+    const [text] = /^(<span data-lang-text.*?<\/span>)+<\/span>/.exec(drawn.slice(open.length))
+      ?? assert.fail(`no text in every language: ${drawn}`);
+    assert.doesNotMatch(text, UNREADABLE);
+    const said = [...text.matchAll(/<span data-lang-text="(\w+)">([^<]*)<\/span>/g)];
+    assert.equal(said.length, LANGS.length, `not one text: ${text}`);
+    return Object.fromEntries(said.map(([, lang, words]) => [lang as Lang, words]));
+  }
+
+  // The same for the element whose tag is `tag`, named by the text it points to
+  function pointed(tag: RegExp) {
+    const [open] = tag.exec(page) ?? assert.fail(`no ${tag.source}`);
+    assert.doesNotMatch(open, /aria-label=/);
+    const id = /aria-labelledby="([^" ]+)"/.exec(open)?.[1] ?? assert.fail(`no name: ${open}`);
+    const found = [...page.matchAll(new RegExp(`<[^>]* id="${id}"`, 'g'))];
+    assert.equal(found.length, 1, `${id} is not once in the page`);
+    return names(page.slice(found[0].index), id);
+  }
+
+  it('of the language switch is the word of each language', () => {
+    assert.deepEqual(pointed(/<div [^>]*id="lang"[^>]*>/), { en: 'Language', es: 'Idioma' });
+  });
+
+  it('of the language switch is the one of a group', () => {
+    assert.match(page, /<div [^>]*id="lang"[^>]* role="group"/);
+  });
+
+  // Something hidden around the text would hide it too
+  it('of the language switch is the first thing in it, with nothing around', () => {
+    assert.match(page, /<div [^>]*id="lang"[^>]*><span class="sr-only" id="language-name">/);
+  });
+
+  it('of the grid is the word of each language', () => {
+    assert.deepEqual(pointed(/<section class="bento"[^>]*>/), { en: 'Sites', es: 'Sitios' });
+  });
+
+  // The children of the grid are laid out and animated by position
+  it('of the grid is right before it, not one of its children', () => {
+    const text = html(createElement(Text, { id: 'sites' }));
+    assert.ok(page.includes(
+      `<span class="sr-only" id="sites-name">${text}</span><section class="bento"`,
+    ));
+  });
+
+  it('of the theme button is the text inside it', () => {
+    const [, attributes, inside] = /<button ([^>]*id="theme"[^>]*)>(.*?)<\/button>/.exec(page)
+      ?? assert.fail('no button');
+    assert.doesNotMatch(attributes, /aria-label/);
+    assert.deepEqual(names(inside), {
+      en: 'Switch between light and dark',
+      es: 'Cambiar entre claro y oscuro',
+    });
   });
 });
 

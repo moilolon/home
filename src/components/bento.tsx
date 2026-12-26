@@ -1,17 +1,13 @@
-'use client';
+import type { ReactNode } from 'react';
+import { Text } from '@/components/text';
 
-import { useSyncExternalStore, type ReactNode } from 'react';
-import { readLang, subscribe } from '@/lib/preferences';
-import { STRINGS } from '@/lib/strings';
-
-// The grid of cards, labelled in the language of the page. suppressHydrationWarning: labelsScript
-// (src/lib/preferences.ts) puts aria-label in that language before React hydrates with the
-// server's, English; it covers this element's own attributes, not the cards inside.
+// The grid of cards and its name, a text read aloud and not seen. The name is outside the grid,
+// whose children are laid out and animated by position.
 export function Bento({ children }: { children: ReactNode }) {
-  const lang = useSyncExternalStore(subscribe, readLang, () => 'en' as const);
   return (
-    <section className="bento" aria-label={STRINGS[lang].sites} suppressHydrationWarning>
-      {children}
-    </section>
+    <>
+      <span className="sr-only" id="sites-name"><Text id="sites" /></span>
+      <section className="bento" aria-labelledby="sites-name">{children}</section>
+    </>
   );
 }

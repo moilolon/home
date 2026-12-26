@@ -1,26 +1,18 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
-import { choose, readLang, readTheme, subscribe } from '@/lib/preferences';
-import { LANGS, STRINGS } from '@/lib/strings';
+import { Text } from '@/components/text';
+import { choose, readTheme } from '@/lib/preferences';
+import { LANGS } from '@/lib/strings';
 
 // The language and theme buttons. Their state is on <html>, set before the first paint by the
 // script in <head>; which language button is current is the CSS's job, so nothing flashes.
+// Their names are texts read aloud and not seen, never `hidden`, `aria-hidden` nor `inert`: the
+// name then joins the two languages, or is empty in the theme button.
 export function Controls() {
-  const lang = useSyncExternalStore(subscribe, readLang, () => 'en' as const);
-  const theme = useSyncExternalStore(subscribe, readTheme, () => 'dark' as const);
-
   return (
     <nav className="controls">
-      {/* suppressHydrationWarning, here and on #theme: labelsScript (src/lib/preferences.ts) puts
-          aria-label in the page's language before React hydrates with the server's, English. */}
-      <div
-        className="switch"
-        id="lang"
-        role="group"
-        aria-label={STRINGS[lang].language}
-        suppressHydrationWarning
-      >
+      <div className="switch" id="lang" role="group" aria-labelledby="language-name">
+        <span className="sr-only" id="language-name"><Text id="language" /></span>
         {LANGS.map((code) => (
           <button key={code} data-lang={code} onClick={() => choose('lang', code)}>
             {code.toUpperCase()}
@@ -30,10 +22,9 @@ export function Controls() {
       <button
         className="icon-button"
         id="theme"
-        aria-label={STRINGS[lang].theme}
-        suppressHydrationWarning
-        onClick={() => choose('theme', theme === 'dark' ? 'light' : 'dark')}
+        onClick={() => choose('theme', readTheme() === 'dark' ? 'light' : 'dark')}
       >
+        <span className="sr-only"><Text id="theme" /></span>
         <svg className="sun" viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="12" cy="12" r="4" />
           <path
