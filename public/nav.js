@@ -4,8 +4,13 @@
 //   <moilolon-nav current="dashboard"><a href="/">Dashboards</a></moilolon-nav>
 //
 // `current` is the id of the site showing it. What is written inside the element is
-// what shows if this file does not load. A new site is a new entry in SITES: every
-// site gets it on its next visit, with nothing to publish in them.
+// what shows if this file does not load.
+//
+// A new site first needs its host allowed in @moilolon/auth, with a release of it taken
+// in home: without that it has no sign-in. Then its entry in SITES, written like the
+// others because home reads them as text, gives it its place in the switcher of every
+// site, on their next visit and with nothing to publish in them, and its card in home
+// (CLAUDE.md, Adding a site).
 //
 // The colours come from the page: the text is inherited and the panel follows the
 // color-scheme. A page can set them with --moilolon-nav-surface, --moilolon-nav-text
@@ -140,11 +145,13 @@
     .menu button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
   `;
 
+  // The elements in the page, which draw their words again when its language changes.
+  const elements = new Set();
+  let watching = false;
+
   // One session for every account button of the page, asked once.
-  const accounts = new Set();
   let user = null;
   let asked = null;
-  let watching = false;
 
   const askSession = async () => {
     if (!/(?:^|; )moilolon-session=/.test(document.cookie)) return null;
@@ -160,15 +167,15 @@
     asked = asked || askSession().then((found) => {
       if (!found) return;
       user = found;
-      accounts.forEach((account) => account.draw());
+      elements.forEach((element) => element.draw());
     });
   };
 
-  // The button's tooltip and the menu follow the language of the page.
+  // The names of the buttons, the tooltip and the menus follow the language of the page.
   const watchLanguage = () => {
     if (watching) return;
     watching = true;
-    new MutationObserver(() => accounts.forEach((account) => account.draw()))
+    new MutationObserver(() => elements.forEach((element) => element.draw()))
       .observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
   };
 
@@ -212,7 +219,7 @@
         this.refit = () => this.fit();
       }
       this.popup?.listen();
-      accounts.add(this);
+      elements.add(this);
       this.draw();
       watchLanguage();
       loadSession();
@@ -220,7 +227,7 @@
 
     disconnectedCallback() {
       this.popup?.release();
-      accounts.delete(this);
+      elements.delete(this);
     }
 
     toggled(show) {
@@ -338,10 +345,19 @@
 
   class MoilolonNav extends HTMLElement {
     connectedCallback() {
-      if (this.shadowRoot) {
-        this.popup.listen();
-        return;
-      }
+      if (!this.shadowRoot) this.build();
+      this.popup.listen();
+      elements.add(this);
+      this.draw();
+      watchLanguage();
+    }
+
+    disconnectedCallback() {
+      this.popup.release();
+      elements.delete(this);
+    }
+
+    build() {
       const current = SITES.find((site) => site.id === this.getAttribute('current')) || SITES[0];
       const root = this.attachShadow({ mode: 'open' });
       const style = make('style', { textContent: STYLES });
@@ -371,19 +387,17 @@
       holder.append(button, panel);
       root.append(style, holder);
 
-      const label = () => LABEL[(document.documentElement.lang || 'en').slice(0, 2)] || LABEL.en;
-      button.setAttribute('aria-label', `${current.title}. ${label()}`);
-      button.addEventListener('click', () => {
-        // The page may have changed language since the element was drawn.
-        button.setAttribute('aria-label', `${current.title}. ${label()}`);
-        panel.setAttribute('aria-label', label());
-      });
+      this.current = current;
+      this.button = button;
+      this.panel = panel;
       this.popup = popup(holder, button, panel);
-      this.popup.listen();
     }
 
-    disconnectedCallback() {
-      this.popup.release();
+    // The names of the button and of the menu, all that changes with the language.
+    draw() {
+      const label = LABEL[lang()];
+      this.button.setAttribute('aria-label', `${this.current.title}. ${label}`);
+      this.panel.setAttribute('aria-label', label);
     }
   }
 

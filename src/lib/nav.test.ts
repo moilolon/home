@@ -588,6 +588,29 @@ describe('nav.js switcher', () => {
     assert.equal(panel.getAttribute('aria-label'), 'Switch site');
   });
 
+  it('changes its names with the language of the page, closed or open', async () => {
+    for (const open of [false, true]) {
+      const { button, panel, send, speak, isOpen } = await switcher({ lang: 'es' });
+      if (open) send(button, 'click');
+      speak('en');
+      assert.equal(button.getAttribute('aria-label'), 'Dashboards. Switch site');
+      assert.equal(panel.getAttribute('aria-label'), 'Switch site');
+      assert.equal(isOpen(), open);
+    }
+  });
+
+  it('follows the language with an account beside it, and comes back in the new one', async () => {
+    const { element, body, button, controls, speak } = await switcher({ bare: false, lang: 'es' });
+    element.remove();
+    speak('en');
+    assert.equal(controls()[0].title, 'Sign in');
+    body.append(element);
+    assert.equal(button.getAttribute('aria-label'), 'Dashboards. Switch site');
+    speak('es');
+    assert.equal(button.getAttribute('aria-label'), 'Dashboards. Cambiar de sitio');
+    assert.equal(controls()[0].title, 'Entrar');
+  });
+
   // What only a real browser lays out: the stylesheet text is all this fake page can hold.
   it('keeps its name on one line', async () => {
     const { styles } = await switcher();
