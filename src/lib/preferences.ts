@@ -30,23 +30,6 @@ export const initScript = `(function () {
   root.dataset.theme = theme;
 })();`;
 
-// Runs at the end of <body>, still before the first paint: the labels the page builds in English
-// take the language of <html>, as main.js did. The texts are the ones of strings.ts.
-type Labels = Record<Lang, { language: string; theme: string; sites: string }>;
-export const labelsScript = (labels: Labels) => `(function () {
-  var labels = ${JSON.stringify(labels)}[document.documentElement.lang] || null;
-  if (!labels) return;
-  var targets = { '#lang': labels.language, '#theme': labels.theme, '.bento': labels.sites };
-  for (var selector in targets) {
-    var element = document.querySelector(selector);
-    if (element) element.setAttribute('aria-label', targets[selector]);
-  }
-})();`;
-
-export function readLang(): Lang {
-  return document.documentElement.lang === 'es' ? 'es' : 'en';
-}
-
 export function readTheme(): Theme {
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
 }
@@ -77,12 +60,12 @@ export function choose(key: 'lang' | 'theme', value: string) {
   }
 }
 
-// What the page says about itself lives on <html>: lang and data-theme are the state.
+// The theme in use lives on <html>, in data-theme.
 export function subscribe(onChange: () => void) {
   const observer = new MutationObserver(onChange);
   observer.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ['lang', 'data-theme'],
+    attributeFilter: ['data-theme'],
   });
   return () => observer.disconnect();
 }
