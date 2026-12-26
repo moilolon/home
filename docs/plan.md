@@ -20,6 +20,9 @@ it. What is built is what `main` holds; this file is the plan for the rest.
    *Structure*). Changing their names or their values changes those sites, which are outside this
    repository: it waits for the owner by the same rule.
 5. Git as `.claude/rules/git-workflow.md` says.
+6. A role exists when a migration adds it to `public.roles`. What it may read is the policy of each
+   table, with the role written in it, and `contact_messages` is the owner's alone. Who has a role
+   is a row of `allowed_users`, which is never in this repository except for the owner's.
 
 ## 2. What the environment allows
 
