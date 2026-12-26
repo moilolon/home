@@ -586,6 +586,16 @@ describe('nav.js switcher', () => {
     assert.equal(controls()[0].title, 'Entrar');
   });
 
+  it('keeps the name of its site when a page changes `current` after it is drawn', async () => {
+    const { element, button, speak } = await switcher();
+    // As React writes a prop: a property when the element has one of that name, or an attribute
+    if ('current' in element) Object.assign(element, { current: 'home' });
+    else element.setAttribute('current', 'home');
+    speak('es');
+    assert.equal(button.getAttribute('aria-label'), 'Dashboards. Cambiar de sitio');
+    assert.deepEqual(texts(button), ['Dashboards']);
+  });
+
   // What only a real browser lays out: the stylesheet text is all this fake page can hold.
   it('keeps its name on one line', async () => {
     const { styles } = await switcher();

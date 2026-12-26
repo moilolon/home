@@ -369,7 +369,9 @@
       holder.append(button, panel);
       root.append(style, holder);
 
-      this.current = current;
+      // Not `this.current`: React writes a prop as a property when the element has one of that name,
+      // so a site that changes `current` would put its id where the site is kept.
+      this.site = current;
       this.button = button;
       this.panel = panel;
       this.popup = popup(holder, button, panel);
@@ -378,7 +380,7 @@
     // The names of the button and of the menu, all that changes with the language.
     draw() {
       const label = LABEL[lang()];
-      this.button.setAttribute('aria-label', `${this.current.title}. ${label}`);
+      this.button.setAttribute('aria-label', `${this.site.title}. ${label}`);
       this.panel.setAttribute('aria-label', label);
     }
   }
