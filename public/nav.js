@@ -67,6 +67,20 @@
 
   const lang = () => ((document.documentElement.lang || 'en').slice(0, 2) === 'es' ? 'es' : 'en');
 
+  const make = (tag, properties) => Object.assign(document.createElement(tag), properties);
+
+  // A drawing of 24 by 24, from the tag and the attributes of each of its shapes.
+  const icon = (...shapes) => {
+    const draw = (tag, attributes) => {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      Object.entries(attributes).forEach(([name, value]) => node.setAttribute(name, value));
+      return node;
+    };
+    const svg = draw('svg', { 'viewBox': '0 0 24 24', 'aria-hidden': 'true' });
+    svg.append(...shapes.map((shape) => draw(...shape)));
+    return svg;
+  };
+
   const ACCOUNT_STYLES = `
     :host { position: relative; display: inline-block; width: 36px; height: 36px; flex: none; vertical-align: middle; }
     :host([hidden]) { display: none; }
@@ -135,16 +149,10 @@
     return url.href;
   };
 
-  const personIcon = () => {
-    const make = (tag, attributes) => {
-      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-      Object.entries(attributes).forEach(([name, value]) => node.setAttribute(name, value));
-      return node;
-    };
-    const icon = make('svg', { 'viewBox': '0 0 24 24', 'aria-hidden': 'true' });
-    icon.append(make('circle', { cx: '12', cy: '8', r: '4' }), make('path', { d: 'M4 21a8 8 0 0 1 16 0' }));
-    return icon;
-  };
+  const personIcon = () => icon(
+    ['circle', { cx: '12', cy: '8', r: '4' }],
+    ['path', { d: 'M4 21a8 8 0 0 1 16 0' }],
+  );
 
   // The avatar is only ever the source of an image, and only from an https address.
   const avatar = (address) => {
@@ -313,21 +321,31 @@
       if (this.shadowRoot) return;
       const current = SITES.find((site) => site.id === this.getAttribute('current')) || SITES[0];
       const root = this.attachShadow({ mode: 'open' });
-      root.innerHTML = `<style>${STYLES}</style>
-        <button type="button" aria-haspopup="true" aria-expanded="false">
-          <span>${current.title}</span>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-        </button>
-        <nav class="panel" hidden>${SITES.map((site) => `
-          <a href="${site.url}"${site === current ? ' aria-current="page"' : ''}>
-            <span>${site.title}</span>
-            <span class="host">${new URL(site.url).host}</span>
-            ${site === current ? '<span class="here"></span>' : ''}
-          </a>`).join('')}
-        </nav>`;
+      const style = make('style', { textContent: STYLES });
 
-      const button = root.querySelector('button');
-      const panel = root.querySelector('.panel');
+      const button = make('button', { type: 'button' });
+      button.setAttribute('aria-haspopup', 'true');
+      button.setAttribute('aria-expanded', 'false');
+      button.append(
+        make('span', { textContent: current.title }),
+        icon(['path', { d: 'm6 9 6 6 6-6' }]),
+      );
+
+      const panel = make('nav', { className: 'panel', hidden: true });
+      panel.append(...SITES.map((site) => {
+        const link = make('a', { href: site.url });
+        link.append(
+          make('span', { textContent: site.title }),
+          make('span', { className: 'host', textContent: new URL(site.url).host }),
+        );
+        if (site === current) {
+          link.setAttribute('aria-current', 'page');
+          link.append(make('span', { className: 'here' }));
+        }
+        return link;
+      }));
+      root.append(style, button, panel);
+
       const label = () => LABEL[(document.documentElement.lang || 'en').slice(0, 2)] || LABEL.en;
       const open = (show) => {
         panel.hidden = !show;
