@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { siteCards } from './cards.ts';
-import { sites } from './sites.ts';
+import { CARD_TEXTS, siteCards } from './cards.ts';
+import { sites, type Site } from './sites.ts';
+import { STRINGS } from './strings.ts';
 
-const HOME = { id: 'home', title: 'moilolon', url: 'https://moilolon.com/' };
-const PORTFOLIO = { id: 'portfolio', title: 'Portfolio', url: 'https://portfolio.moilolon.com/' };
-const DASHBOARD = { id: 'dashboard', title: 'Dashboards', url: 'https://dashboard.moilolon.com/' };
-const NOTES = { id: 'notes', title: 'Notes', url: 'https://notes.moilolon.com/' };
+// The real lists, never one written here: a new site must not have to change these tests
+const ids = Object.keys(CARD_TEXTS);
+const NEW = { id: 'a-new-site', title: 'New', url: 'https://new.moilolon.com/' };
 
 describe('the cards of the front page', () => {
   it('are the sites of nav.js but home, in its order', () => {
@@ -20,24 +20,38 @@ describe('the cards of the front page', () => {
   });
 
   it('have their texts by the id of the site', () => {
+    const list = [...sites(), NEW].reverse();
     assert.deepEqual(
-      siteCards([HOME, DASHBOARD, PORTFOLIO]).map((card) => [card.address, card.described]),
-      [['dashboard.moilolon.com', 'dashboard'], ['portfolio.moilolon.com', 'portfolio']],
+      siteCards(list).map((card) => card.described),
+      list.filter(({ id }) => id !== 'home').map(({ id }) => (ids.includes(id) ? id : null)),
     );
   });
 
+  // Or a card would say what another site is, or keep the old name of a site renamed in SITES
+  it('have as their title the name of the site, and the line of text that goes with it', () => {
+    for (const { name, described } of siteCards()) {
+      if (!described) continue;
+      const { title, text } = CARD_TEXTS[described];
+      assert.equal(STRINGS.en[title], name);
+      assert.equal(text, title.replace(/\.title$/, '.text'));
+    }
+  });
+
   it('need only the entry of a new site', () => {
-    assert.deepEqual(siteCards([HOME, PORTFOLIO, DASHBOARD, NOTES]).at(-1), {
-      href: 'https://notes.moilolon.com',
-      address: 'notes.moilolon.com',
-      name: 'Notes',
+    assert.deepEqual(siteCards([...sites(), NEW]).at(-1), {
+      href: 'https://new.moilolon.com',
+      address: 'new.moilolon.com',
+      name: 'New',
       described: null,
     });
   });
 
   // The page would be published without the card
   it('fail the build when a site with texts is not in the list', () => {
-    assert.throws(() => siteCards([HOME, PORTFOLIO]), /for the card of: dashboard$/);
-    assert.throws(() => siteCards([]), /for the card of: portfolio, dashboard$/);
+    const missing = (list: Site[], names: string[]) => assert.throws(() => siteCards(list), {
+      message: `No entry in SITES (public/nav.js) for the card of: ${names.join(', ')}`,
+    });
+    for (const id of ids) missing(sites().filter((site) => site.id !== id), [id]);
+    missing([], ids);
   });
 });
