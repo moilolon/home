@@ -71,6 +71,12 @@ BEGIN
            CASE WHEN c.relrowsecurity THEN 'on' ELSE 'off' END, CASE WHEN c.relforcerowsecurity THEN ' and forced' END)
          FROM pg_class c WHERE c.oid = to_regclass('public.allowed_users'))),
 
+      ('005', 'roles is a table with row-level security on and no policy', 'r, logged, rls on, 0 policies',
+        (SELECT format('%s, %s, rls %s%s, %s policies', c.relkind, CASE c.relpersistence WHEN 'p' THEN 'logged' ELSE 'unlogged' END,
+           CASE WHEN c.relrowsecurity THEN 'on' ELSE 'off' END, CASE WHEN c.relforcerowsecurity THEN ' and forced' END,
+           (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid))
+         FROM pg_class c WHERE c.oid = to_regclass('public.roles'))),
+
       ('001, 002', 'contact_messages has its columns, types and defaults',
         'id uuid not null default uuid_generate_v4(); name text not null; email text not null; '
         'subject text not null; message text not null; '
@@ -103,11 +109,26 @@ BEGIN
         (SELECT string_agg(format('%s %s', c.conname, pg_get_constraintdef(c.oid)), '; ' ORDER BY c.conname)
          FROM pg_constraint c
          WHERE c.conrelid = to_regclass('public.contact_messages') AND c.contype <> 'n')),
-      ('003', 'allowed_users has its primary key and no other constraint',
-        'allowed_users_pkey PRIMARY KEY (github_id)',
+      ('003, 005', 'allowed_users has its primary key, the key to roles and no other constraint',
+        'allowed_users_pkey PRIMARY KEY (github_id); '
+        'allowed_users_role_fkey FOREIGN KEY (role) REFERENCES public.roles(name)',
         (SELECT string_agg(format('%s %s', c.conname, pg_get_constraintdef(c.oid)), '; ' ORDER BY c.conname)
          FROM pg_constraint c
          WHERE c.conrelid = to_regclass('public.allowed_users') AND c.contype <> 'n')),
+      ('005', 'roles has its column, its primary key and the shape of a name, and nothing else',
+        'name text not null; roles_name_is_one_word CHECK ((name ~ ''^[a-z]+$''::text)); roles_pkey PRIMARY KEY (name)',
+        (SELECT string_agg(concat_ws(' ', a.attname, format_type(a.atttypid, a.atttypmod),
+             CASE WHEN a.attnotnull THEN 'not null' END,
+             'default ' || pg_get_expr(d.adbin, d.adrelid)),
+           '; ' ORDER BY a.attnum)
+         FROM pg_attribute a
+         LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+         WHERE a.attrelid = to_regclass('public.roles')
+           AND a.attnum > 0 AND NOT a.attisdropped)
+        || '; ' ||
+        (SELECT string_agg(format('%s %s', c.conname, pg_get_constraintdef(c.oid)), '; ' ORDER BY c.conname)
+         FROM pg_constraint c
+         WHERE c.conrelid = to_regclass('public.roles') AND c.contype <> 'n')),
 
       ('001', 'idx_contact_messages_status is a valid index',
         'CREATE INDEX idx_contact_messages_status ON public.contact_messages USING btree (status)',
@@ -234,6 +255,16 @@ BEGIN
            UNION ALL SELECT x.* FROM pg_attribute a, aclexplode(a.attacl) x WHERE a.attrelid = c.oid) x
          WHERE c.oid = to_regclass('public.allowed_users')
            AND x.grantee <> c.relowner AND x.grantee <> 'service_role'::regrole)),
+      ('005', 'nobody else holds anything on roles', 'nobody',
+        (SELECT coalesce(string_agg(DISTINCT format('%s=%s', CASE WHEN x.grantee = 0 THEN 'public' ELSE pg_get_userbyid(x.grantee)::TEXT END, x.privilege_type), ', '), 'nobody')
+         FROM pg_class c, LATERAL (
+           SELECT * FROM aclexplode(c.relacl)
+           UNION ALL SELECT x.* FROM pg_attribute a, aclexplode(a.attacl) x WHERE a.attrelid = c.oid) x
+         WHERE c.oid = to_regclass('public.roles')
+           AND x.grantee <> c.relowner AND x.grantee <> 'service_role'::regrole)),
+      -- In alphabetical order. A migration that adds a role changes this line, with its number
+      ('005', 'the roles are those of the migrations', 'owner',
+        (SELECT coalesce(string_agg(r.name, ', ' ORDER BY r.name COLLATE "C"), 'none') FROM public.roles r)),
       ('003', 'nobody else may execute the hooks',
         'before_user_created_hook=supabase_auth_admin, custom_access_token_hook=supabase_auth_admin',
         (SELECT string_agg(DISTINCT format('%s=%s', p.proname, CASE WHEN x.grantee = 0 THEN 'public' ELSE pg_get_userbyid(x.grantee)::TEXT END), ', ')
@@ -251,12 +282,12 @@ BEGIN
            AND (has_function_privilege('anon', p.oid, 'EXECUTE')
              OR has_function_privilege('authenticated', p.oid, 'EXECUTE')))),
       -- By the sha256 of "id:role", so that the id is neither written here nor printed
-      ('003', 'allowed_users holds the owner of the migration and nobody else', '1 row, the owner of the migration',
-        (SELECT format('%s row%s, %s', count(*), CASE WHEN count(*) <> 1 THEN 's' END,
+      ('003', 'the only owner in allowed_users is that of the migration', '1 owner, the one of the migration',
+        (SELECT format('%s owner%s, %s', count(*), CASE WHEN count(*) <> 1 THEN 's' END,
            CASE WHEN bool_or(encode(sha256(convert_to(format('%s:%s', u.github_id, u.role), 'UTF8')), 'hex')
              = 'e382cd60fe8a976c181d6e0061fc9c2f2026e12a33d97a10af6bfa4f2b2ee5cb')
-             THEN 'the owner of the migration' ELSE 'without the owner of the migration' END)
-         FROM public.allowed_users u))
+             THEN 'the one of the migration' ELSE 'without the one of the migration' END)
+         FROM public.allowed_users u WHERE u.role = 'owner'))
     ) AS c(source, name, expected, found)
   LOOP
     IF chk.found IS DISTINCT FROM chk.expected THEN
@@ -265,10 +296,18 @@ BEGIN
     report := report || format('ok [%s] %s', chk.source, chk.name);
   END LOOP;
 
+  -- Who the others are is for the owner to look at: here, only how many have each role.
+  report := report || format('info people in allowed_users by role: %s', (
+    SELECT string_agg(format('%s %s', r.name, (SELECT count(*) FROM public.allowed_users u WHERE u.role = r.name)), ', ' ORDER BY r.name COLLATE "C")
+    FROM public.roles r));
+
   -- No migration gives or takes these from service_role: the project's default privileges decide.
   report := report || format('info service_role holds on allowed_users: %s', coalesce((
     SELECT string_agg(p, ',') FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p
     WHERE has_table_privilege('service_role', 'public.allowed_users', p)), 'nothing'));
+  report := report || format('info service_role holds on roles: %s', coalesce((
+    SELECT string_agg(p, ',') FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p
+    WHERE has_table_privilege('service_role', 'public.roles', p)), 'nothing'));
   report := report || format('info service_role may execute: %s', coalesce((
     SELECT string_agg(f, ', ') FROM unnest(ARRAY['before_user_created_hook', 'custom_access_token_hook']) f
     WHERE has_function_privilege('service_role', format('public.%I(jsonb)', f), 'EXECUTE')), 'neither hook'));
@@ -439,19 +478,19 @@ BEGIN
 
   -- A new message would need a write. Its defaults are checked above, but a trigger could change it.
   report := report || 'skipped [001, 002] a new message is pending with no attempts: it needs a write'::TEXT;
-  report := report || format('info triggers on contact_messages and allowed_users: %s', coalesce((
+  report := report || format('info triggers on contact_messages, allowed_users and roles: %s', coalesce((
     SELECT string_agg(g.tgname, ', ' ORDER BY g.tgname) FROM pg_trigger g
     WHERE NOT g.tgisinternal
-      AND g.tgrelid IN (to_regclass('public.contact_messages'), to_regclass('public.allowed_users'))), 'none'));
-  report := report || format('info the comments of the two tables are those of the migrations: %s', (
+      AND g.tgrelid IN (to_regclass('public.contact_messages'), to_regclass('public.allowed_users'), to_regclass('public.roles'))), 'none'));
+  report := report || format('info the comments of the three tables are those of the migrations: %s', (
     SELECT CASE WHEN encode(sha256(convert_to(string_agg(format('%s: %s', o.name, o.description), E'\n' ORDER BY o.name COLLATE "C"), 'UTF8')), 'hex')
-      = '6aff2dd1fe7ae33b55b9ad3fd1f485675ac2f29f657c1e7d0400f1f5764cc287' THEN 'yes' ELSE 'no' END
+      = 'bab1343231d3df229f464e3397cdead53481c9238b7f3ffaaab4ce819883611c' THEN 'yes' ELSE 'no' END
     FROM (SELECT concat_ws('.', c.relname, a.attname) AS name, d.description
       FROM pg_description d
       JOIN pg_class c ON c.oid = d.objoid
       LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.objsubid AND d.objsubid > 0
       WHERE d.classoid = 'pg_class'::regclass
-        AND c.oid IN (to_regclass('public.contact_messages'), to_regclass('public.allowed_users'))) o));
+        AND c.oid IN (to_regclass('public.contact_messages'), to_regclass('public.allowed_users'), to_regclass('public.roles'))) o));
 
   -- Who reads the messages, with the claims PostgREST would set for each request, against what this
   -- role counts. With no message, reading all and reading none are the same: only anon is proved.
