@@ -1,9 +1,11 @@
 // The /api/session route itself, with the session read from a token whose signature is checked.
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { NextRequest } from 'next/server.js';
+import ts from 'typescript';
 
 process.env.SUPABASE_URL = 'https://fake.supabase.co';
 process.env.SUPABASE_PUBLISHABLE_KEY = 'filler';
@@ -21,7 +23,7 @@ registerHooks({
     : nextResolve(specifier, context)),
 });
 // Imported after the hook: the package reads next/headers too
-const { updateSession } = await import('@moilolon/auth');
+const { getSession, updateSession } = await import('@moilolon/auth');
 const { GET } = await import('../app/api/session/route.ts');
 const { GET: callback } = await import('../app/auth/callback/route.ts');
 
@@ -36,12 +38,20 @@ let kids = 0;
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const OTHER_ID = '99999999-2222-4333-8444-555555555555';
-interface TokenOptions { left?: number; alg?: string; id?: string | null; age?: number; sub?: string }
+interface TokenOptions {
+  left?: number;
+  alg?: string;
+  id?: string | null;
+  age?: number;
+  sub?: string;
+  /** Written over the others; one that is `undefined` is not in the token. */
+  claims?: Record<string, unknown>;
+}
 
 // A session whose access token is signed with the given key, under the project's key id.
 function sessionOf(
   key: KeyObject,
-  { left = 3600, alg = 'ES256', id = ID, age = 600, sub = 'u1' }: TokenOptions = {},
+  { left = 3600, alg = 'ES256', id = ID, age = 600, sub = 'u1', claims = {} }: TokenOptions = {},
 ) {
   kid = `k${++kids}`;
   const expires = Math.floor(Date.now() / 1000) + left;
@@ -52,6 +62,7 @@ function sessionOf(
     user_role: 'owner',
     user_metadata: { full_name: 'Owner' },
     ...(id === null ? {} : { session_id: id }),
+    ...claims,
   })}`;
   const signature = sign('sha256', Buffer.from(signed), { key, dsaEncoding: 'ieee-p1363' });
   return {
@@ -230,6 +241,109 @@ describe('the mark of the session', () => {
     ];
     for (const mark of marks) assert.match(mark, MARK);
     assert.notEqual(marks[0], marks[1]);
+  });
+});
+
+// home tells the other sites the role and decides nothing by it, so a new one needs no change here.
+describe('the role in /api/session', () => {
+  const roleOf = async (user_role: unknown) => {
+    const { response, body } = await ask(cookie(key, { claims: { user_role } }));
+    assert.equal(response.status, 200);
+    // home reads the token by itself (read-session.ts), and has to say what the package says
+    assert.equal(body.user.role, (await getSession())!.role);
+    return body;
+  };
+
+  const roles: [string, string][] = [
+    ['owner', 'owner'],
+    ['one that home does not know', 'family'],
+    ['one in upper case', 'FAMILY'],
+    ['one with a hyphen', 'close-family'],
+    ['one with a space inside', 'close family'],
+    ['one with spaces around', ' family '],
+    ['one with an accent', 'mamá'],
+  ];
+  for (const [name, role] of roles) {
+    it(`is that of the token, as it comes: ${name}`, async () => {
+      assert.deepEqual(await roleOf(role), { user: { name: 'Owner', avatar: null, role } });
+    });
+  }
+
+  // There is a session all the same: the visitor is somebody, with no role
+  const none: [string, unknown][] = [
+    ['has none', undefined],
+    ['has a null one', null],
+    ['has an empty one', ''],
+    ['has a number', 1],
+    ['has a boolean', true],
+    ['has a list', ['owner']],
+    ['has an object', { name: 'owner' }],
+  ];
+  for (const [name, role] of none) {
+    it(`is null when the token ${name}`, async () => {
+      assert.deepEqual(await roleOf(role), { user: { name: 'Owner', avatar: null, role: null } });
+    });
+  }
+});
+
+describe('the code of home', () => {
+  const root = new URL('../../', import.meta.url);
+  const read = (file: string) => readFileSync(new URL(file, root), 'utf8');
+  const list = (folder: string) => readdirSync(new URL(folder, root), { recursive: true })
+    .map((file) => `${folder}${String(file).replaceAll('\\', '/')}`);
+
+  // The roles there are: those the migrations add
+  const roles = list('supabase/migrations/').flatMap((file) =>
+    [...read(file).matchAll(/^INSERT INTO public\.roles \(name\) VALUES ([^;]+);/gim)]
+      .flatMap(([, values]) => [...values.matchAll(/'([a-z]+)'/g)].map(([, name]) => name)));
+
+  // Where a source names a role: in a text that is only that, in a regular expression, or as the key
+  // of an object. A comment, or a variable of that name, is no comparison.
+  function rolesIn(file: string, source: string) {
+    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    const found: string[] = [];
+    const visit = (node: ts.Node) => {
+      const isKey = ts.isIdentifier(node)
+        && (ts.isPropertyAssignment(node.parent) || ts.isPropertyAccessExpression(node.parent))
+        && node.parent.name === node;
+      const words = ts.isStringLiteralLike(node) || isKey
+        ? [node.text.trim().toLowerCase()]
+        : ts.isRegularExpressionLiteral(node) ? node.text.toLowerCase().split(/[^a-z]+/) : [];
+      if (words.some((word) => roles.includes(word))) {
+        const { line } = tree.getLineAndCharacterOfPosition(node.getStart(tree));
+        found.push(`${file}:${line + 1} ${node.getText(tree)}`);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(tree);
+    return found;
+  }
+
+  it('names no role in what runs, in src/ and public/', () => {
+    const files = [...list('src/'), ...list('public/')]
+      .filter((file) => /\.[cm]?[jt]sx?$/.test(file) && !/\.test\.[cm]?[jt]sx?$/.test(file));
+    // Nothing would be found either in files that are not read
+    for (const file of ['src/lib/read-session.ts', 'src/lib/session-response.ts', 'src/app/page.tsx', 'public/nav.js']) {
+      assert.ok(files.includes(file), file);
+    }
+    assert.deepEqual(files.flatMap((file) => rolesIn(file, read(file))), []);
+  });
+
+  it('would be caught naming one, however it is written', () => {
+    assert.ok(roles.includes('owner'), 'the roles of the migrations are not read');
+    const named = [
+      'role === "owner"',
+      '`owner`',
+      '["admin", \'Owner\']',
+      '/^(owner|admin)$/',
+      'rank.owner',
+      '({ owner: 1 })',
+    ];
+    for (const source of named) assert.equal(rolesIn('a.ts', source).length, 1, source);
+    assert.equal(rolesIn('a.tsx', '<Panel role="owner" />').length, 1);
+    for (const source of ['// "owner"', 'owner.focus()', '"the owner of it"', 'role === other']) {
+      assert.deepEqual(rolesIn('a.ts', source), [], source);
+    }
   });
 });
 
