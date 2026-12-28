@@ -9,22 +9,10 @@ project_id = "moilolon"
 
 [auth]
 site_url = "https://moilolon.com"
+# The list is exact on purpose: Supabase returns a sign-in to whatever matches it, so no preview
+# address and no pattern goes in it.
 additional_redirect_urls = [
   "https://moilolon.com/auth/callback",
-  # The previews of the sites on Vercel, added by its Supabase integration: kept so that a push does
-  # not remove them. The sign-in of production uses only the one above.
-  "https://dashboard-moilolon-projects.vercel.app/",
-  "https://dashboard-moilolon-projects.vercel.app/**",
-  "https://dashboard-*-moilolon-projects.vercel.app",
-  "https://dashboard-*-moilolon-projects.vercel.app/**",
-  "https://home-moilolon-projects.vercel.app/",
-  "https://home-moilolon-projects.vercel.app/**",
-  "https://home-*-moilolon-projects.vercel.app",
-  "https://home-*-moilolon-projects.vercel.app/**",
-  "https://portfolio-moilolon-projects.vercel.app/",
-  "https://portfolio-moilolon-projects.vercel.app/**",
-  "https://portfolio-*-moilolon-projects.vercel.app",
-  "https://portfolio-*-moilolon-projects.vercel.app/**",
 ]
 # How long an access token lasts, in seconds. The one of a session that has ended, or of a person
 # who was removed, is good until it runs out: ten minutes, not the hour Supabase gives by default.

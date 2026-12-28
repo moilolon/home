@@ -343,19 +343,13 @@ describe('config.toml', () => {
     }
   });
 
-  it('returns to the callback of moilolon.com or to a preview of a site, and nowhere else', () => {
+  it('returns to the callback of moilolon.com and nowhere else', () => {
     assert.match(declared, /site_url = "https:\/\/moilolon\.com"/);
     const urls = declared.match(/additional_redirect_urls = \[([^\]]*)\]/);
-    const previews = ['dashboard', 'home', 'portfolio'].flatMap((site) => [
-      `https://${site}-moilolon-projects.vercel.app/`,
-      `https://${site}-moilolon-projects.vercel.app/**`,
-      `https://${site}-*-moilolon-projects.vercel.app`,
-      `https://${site}-*-moilolon-projects.vercel.app/**`,
-    ]);
     // Whole lines, so that an address in single quotes, or two in one line, are seen too
     assert.deepEqual(
       urls![1].trim().split(/\s*\n\s*/),
-      ['https://moilolon.com/auth/callback', ...previews].map((url) => `"${url}",`),
+      ['"https://moilolon.com/auth/callback",'],
     );
   });
 
