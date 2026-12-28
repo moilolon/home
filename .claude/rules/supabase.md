@@ -96,9 +96,17 @@ nothing else is merged: `main` would not have a file the history names, and the 
 3. `supabase db push --remote --dry-run`, which names what it would apply, and then without
    `--dry-run`: the functions and tables first. Each migration is one transaction together with its
    entry in the history: if a statement fails, nothing of that file stays.
-4. `supabase config push`. **Order:** the hooks are in place before GitHub is enabled, so there
-   is never a moment when anyone can sign up. With the hooks not yet enabled, push with
-   `[auth.external.github] enabled = false` first, then set it to `true` and push again.
+4. `supabase config diff`, read first, and then `supabase config push`. Both run where
+   `supabase/.env` is: with its variables unset the CLI does not stop, it sends `client_id` as the
+   literal text `env(…)` and nobody can sign in.
+    - In the diff: only the `update` lines expected, no `local-only` line and none for
+      `auth.external.github.client_id`. The `remote-only` lines are not pushed.
+    - The diff does not compare the GitHub secret; the push does. Run it once without `--yes`: it
+      prints what it would send and, with no terminal or run by an agent, stops by itself. If it
+      names `auth.external.github.secret`, to send it or as not set, do not go on.
+    - **Order:** the hooks are in place before GitHub is enabled, so there is never a moment when
+      anyone can sign up. With the hooks not yet enabled, push with
+      `[auth.external.github] enabled = false` first, then set it to `true` and push again.
 5. Check it with `supabase db query --remote -f supabase/verify.sql`, from the root of the repo
    (or paste the file whole in the SQL editor), as `postgres`. The result is one line per check,
    `ok [migration] what`, `skipped [migration] what: why` for a case this run could not prove, and
@@ -227,16 +235,16 @@ A role that does not exist is refused. Then run `verify.sql`, and they sign in a
 the messages, and only `verify.sql` says so.
 
 - **Change their role:** an `UPDATE` of `role` in their row. It counts from the next renewal of
-  their token, not at once.
+  their token (`jwt_expiry` in `config.toml`), not at once.
 - **Remove them:** two steps, a `DELETE` of their row and then their user in Supabase Auth
   (*Authentication*, *Users*). With the first alone they get no new token, but the one they have
-  lasts until it expires and their session cookie stays in their browser. The second has not been
-  tried on the project yet.
+  lasts until it expires (`jwt_expiry` in `config.toml`) and their session cookie stays in their
+  browser. The second has not been tried on the project yet.
 - **End their sessions everywhere** (a lost device): nothing in the sites does it, as "Sign out" is
   of one browser alone. It is a `DELETE` of their rows in `auth.sessions`, by `user_id` (the one of
   their GitHub id in `auth.identities`), which takes their refresh tokens with it. No device can
-  renew its session then, but the token each one has lasts until it expires. They can sign in again
-  with GitHub. It has not been tried on the project yet.
+  renew its session then, but the token each one has lasts until it expires (`jwt_expiry` in
+  `config.toml`). They can sign in again with GitHub. It has not been tried on the project yet.
 
 ## Undoing 005
 
