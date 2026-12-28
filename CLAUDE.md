@@ -156,6 +156,17 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   removes them, and leaves `sb-<ref>-auth-token-signed-out`, with the ids of the sessions
   signed out, those of an earlier sign-out that it still held too, and no token, for as long as an
   access token lasts.
+- A sign-out is of this browser alone (scope `local`): it ends the sessions in the cookies home is
+  sent, the kept copies and those of other people too, removes those cookies whatever happens, and
+  leaves the person's sessions on other devices. A session stays valid at Supabase, and home logs
+  it, when its call fails, or when the browser holds more than eight that the package cannot verify
+  (some eleven sign-ins with no sign-out). With more than 33 sessions the package signs some of
+  those people out everywhere.
+  One limit: a session in a cookie of another host alone (no `Domain`), which home is never sent,
+  stays valid. It opens that site and, once that site renews it, every site, as the renewal is
+  written for the domain; the next sign-out then ends it. Only a site that ran without
+  `AUTH_COOKIE_DOMAIN` starts such a cookie, and Production has it. When the package removes one is
+  in auth's `CLAUDE.md`, *The limits that stay*.
 - The value of `moilolon-session` is the mark of the session, so that a site can tell that what it
   keeps is of another one: the first 128 bits, as 32 hex digits, of SHA-256 over
   `moilolon-session:` and the `session_id` claim (`sessionMark` in `src/lib/auth.ts`). It stays

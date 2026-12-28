@@ -232,6 +232,11 @@ the messages, and only `verify.sql` says so.
   (*Authentication*, *Users*). With the first alone they get no new token, but the one they have
   lasts until it expires and their session cookie stays in their browser. The second has not been
   tried on the project yet.
+- **End their sessions everywhere** (a lost device): nothing in the sites does it, as "Sign out" is
+  of one browser alone. It is a `DELETE` of their rows in `auth.sessions`, by `user_id` (the one of
+  their GitHub id in `auth.identities`), which takes their refresh tokens with it. No device can
+  renew its session then, but the token each one has lasts until it expires. They can sign in again
+  with GitHub. It has not been tried on the project yet.
 
 ## Undoing 005
 

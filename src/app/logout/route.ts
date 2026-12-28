@@ -11,10 +11,12 @@ export async function POST(request: NextRequest) {
 
   const response = seeOther((await formNext(request)) ?? '/');
   try {
+    // `local`: this browser alone, and not the person's other devices. The package asks for it for each
+    // session it finds in the cookies that came, also those of other people and the kept copies.
     // It returns what went wrong at Supabase, where a session may still be valid. home logs only
     // these two: the message, or the whole error, could say whose it is. supabase-js writes by itself
     // the whole error of a renewal that failed, so no message of the hook may name anybody.
-    const { error } = await createRouteClient(request, response).auth.signOut();
+    const { error } = await createRouteClient(request, response).auth.signOut({ scope: 'local' });
     if (error) {
       const code = CODE.test(error.code ?? '') ? error.code : undefined;
       console.error('Sign-out failed', { code, status: error.status });
