@@ -84,7 +84,8 @@ The coordinator or the owner applies, with the CLI (`npx supabase`, logged in as
 project linked with `supabase link --project-ref nuynybdrbkgzcihraywn`), and always shows
 first what is about to change. `migration list`, `migration repair`, `db push` and `db query` go to
 the local database unless they carry `--remote`; and with no terminal, or run by an agent, what
-writes stops unless `--yes` is given.
+writes stops unless `--yes` is given (or `SUPABASE_YES` is set in the shell, which counts as it; in
+a `.env` file it does not).
 
 **A migration is applied and verified before its pull request is merged**, from its branch.
 Supabase's GitHub app runs on every push to `main` and, if *Deploy to production* is on in the
