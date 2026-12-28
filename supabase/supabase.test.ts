@@ -350,6 +350,11 @@ describe('config.toml', () => {
     assert.match(declared, /enable_anonymous_sign_ins = false/);
     assert.match(declared, /enable_manual_linking = false/);
   });
+
+  it('makes an access token last ten minutes', () => {
+    const auth = declared.split(/^(?=\[)/m).find((table) => table.startsWith('[auth]\n'));
+    assert.deepEqual(auth?.match(/^[ \t]*jwt_expiry\b.*$/gm), ['jwt_expiry = 600']);
+  });
 });
 
 describe('.env.example', () => {

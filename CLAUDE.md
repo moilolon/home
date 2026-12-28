@@ -161,8 +161,8 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   one of the domain. A sign-in also removes a marker of the host alone before it writes its own. The
   package has others beside that of the session, all `httpOnly` (auth's `CLAUDE.md`): a sign-out
   removes them, and leaves `sb-<ref>-auth-token-signed-out`, with the ids of the sessions
-  signed out, those of an earlier sign-out that it still held too, and no token, for as long as an
-  access token lasts.
+  signed out, those of an earlier sign-out that it still held too, and no token, for an hour: the
+  least the package gives it, as an access token lasts less (`supabase/config.toml`).
 - A sign-out is of this browser alone (scope `local`): it ends the sessions in the cookies home is
   sent, the kept copies and those of other people too, removes those cookies whatever happens, and
   leaves the person's sessions on other devices. A session stays valid at Supabase, and home logs
