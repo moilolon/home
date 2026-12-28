@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { signInFailure } from '../src/lib/sign-in-failure.ts';
+import { rolesOf } from './roles-of.ts';
 
 const dir = new URL('./', import.meta.url);
 const migrationsDir = new URL('migrations/', dir);
@@ -14,13 +15,6 @@ const sql = new Map(files.map((name) => [name, read(new URL(name, migrationsDir)
 
 // Statements without their comments, to look at what the SQL does and not at what it says.
 const code = (text: string) => text.replace(/--.*$/gm, '');
-
-// The roles the migrations add, in alphabetical order. One added in another way fails here
-const rolesOf = (text: string) => {
-  const inserts = [...text.matchAll(/insert\s+into\s+public\.roles\s*\(name\)\s*values\s*((?:\(\s*'[a-z]+'\s*\)[\s,]*)+);/gi)];
-  assert.equal(inserts.length, text.match(/\binto\s+(?:public\.)?roles\b/gi)?.length, 'a role is added with INSERT INTO public.roles (name) VALUES (…);');
-  return inserts.flatMap(([, values]) => [...values.matchAll(/'([a-z]+)'/g)].map(([, name]) => name)).sort();
-};
 
 describe('migrations', () => {
   it('keep their names and their order, with no number missing or repeated', () => {
