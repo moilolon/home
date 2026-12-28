@@ -129,6 +129,14 @@ const markerLine = (scoped: boolean) => `moilolon-session=${MARK}; Path=/; Max-A
 const undated = (lines: string[]) => lines.map((line) =>
   (line.includes('Max-Age=0') ? line : line.replace(/Expires=[^;]+; /, '')));
 
+/**
+ * What a sign-out of @moilolon/auth leaves, for a visit still running: the id of the session, for
+ * the life of an access token. Whole, so that a token in it would fail.
+ */
+const signedOutLine = (scoped: boolean) =>
+  `sb-fake-auth-token-signed-out=${SESSION_ID}; Path=/; Max-Age=3600; `
+  + `${scoped ? 'Domain=.moilolon.com; ' : ''}Secure; HttpOnly; SameSite=lax`;
+
 function verifiersGone(response: Response, scoped: boolean) {
   for (const name of verifiers) {
     assert.deepEqual(linesOf(response, name), removalLines(name, scoped));
@@ -320,15 +328,16 @@ describe('/logout', () => {
     }));
     assert.equal(response.status, 303);
     assert.equal(response.headers.get('location'), 'https://dashboard.moilolon.com/groceries');
-    assert.deepEqual(setCookies(response), [
+    assert.deepEqual(undated(setCookies(response)), [
       ...removalLines('sb-fake-auth-token', scoped),
+      signedOutLine(scoped),
       ...markerRemoval(scoped),
       ...nextRemoval(scoped),
     ]);
     assert.ok(asked.some((url) => url.includes('/auth/v1/logout')));
   });
 
-  it('leaves nothing in a browser that holds every cookie twice', async () => {
+  it('leaves only the id of the session in a browser that holds every cookie twice', async () => {
     // Of the host alone, from before AUTH_COOKIE_DOMAIN was set, and of the domain
     const held = {
       ...signedIn(),
@@ -345,7 +354,11 @@ describe('/logout', () => {
       `moilolon-next|${domain}|/auth`,
     ]));
     assert.equal(jar.size, 12);
-    assert.deepEqual(afterLines(jar, setCookies(response)), []);
+    assert.deepEqual(afterLines(jar, setCookies(response)), [
+      'sb-fake-auth-token-signed-out|.moilolon.com|/',
+    ]);
+    const left = linesOf(response, 'sb-fake-auth-token-signed-out');
+    assert.deepEqual(undated(left), [signedOutLine(true)]);
   });
 
   eachCookieDomain('removes the verifiers of a sign-in left halfway', async (scoped) => {

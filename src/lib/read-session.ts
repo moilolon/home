@@ -11,8 +11,9 @@ export const UNKNOWN = 'unknown';
 // time, so that it is not waited for again. It removes the one a browser sends.
 const UNREACHABLE_HEADER = 'x-moilolon-auth-unreachable';
 
-// What Supabase answers about a token that is not good. Any other error is not about the visitor:
-// a 429, a 5xx, no answer, or a refusal of home itself (a wrong publishable key).
+// What Supabase answers about a token that is not good. Any other error does not say that the session
+// is over: a 429, a 5xx, no answer, a refusal of home itself (a wrong publishable key), or a renewal
+// that the hook or a ban refuses.
 const NOBODY_NAMES = ['AuthInvalidJwtError', 'AuthSessionMissingError'];
 const NOBODY_CODES = ['bad_jwt', 'session_expired', 'user_not_found'];
 
@@ -39,7 +40,10 @@ export async function readSession(): Promise<Session | null | typeof UNKNOWN> {
   const { data, error } = answer;
   if (error) {
     if (NOBODY_NAMES.includes(error.name) || NOBODY_CODES.includes(error.code ?? '')) return null;
-    // The package removes the session when Supabase refuses to renew it, and only then
+    // When a renewal fails, the package removes the session only if Supabase says, by the code of its
+    // answer, that it is over. After any other refusal the cookies stay: it is not known.
+    // `holdsSession` does not see the package's kept copy (`…-kept-<id>`): with only that one left,
+    // this says nobody although it is not known.
     return holdsSession((await cookies()).getAll()) ? UNKNOWN : null;
   }
   // As the package's own `getSession` reads them
