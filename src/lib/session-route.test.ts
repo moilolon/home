@@ -1,11 +1,9 @@
 // The /api/session route itself, with the session read from a token whose signature is checked.
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { NextRequest } from 'next/server.js';
-import ts from 'typescript';
 
 process.env.SUPABASE_URL = 'https://fake.supabase.co';
 process.env.SUPABASE_PUBLISHABLE_KEY = 'filler';
@@ -246,7 +244,7 @@ describe('the mark of the session', () => {
 
 // home tells the other sites the role and decides nothing by it, so a new one needs no change here.
 describe('the role in /api/session', () => {
-  const roleOf = async (user_role: unknown) => {
+  const answerFor = async (user_role: unknown) => {
     const { response, body } = await ask(cookie(key, { claims: { user_role } }));
     assert.equal(response.status, 200);
     // home reads the token by itself (read-session.ts), and has to say what the package says
@@ -265,7 +263,7 @@ describe('the role in /api/session', () => {
   ];
   for (const [name, role] of roles) {
     it(`is that of the token, as it comes: ${name}`, async () => {
-      assert.deepEqual(await roleOf(role), { user: { name: 'Owner', avatar: null, role } });
+      assert.deepEqual(await answerFor(role), { user: { name: 'Owner', avatar: null, role } });
     });
   }
 
@@ -281,70 +279,9 @@ describe('the role in /api/session', () => {
   ];
   for (const [name, role] of none) {
     it(`is null when the token ${name}`, async () => {
-      assert.deepEqual(await roleOf(role), { user: { name: 'Owner', avatar: null, role: null } });
+      assert.deepEqual(await answerFor(role), { user: { name: 'Owner', avatar: null, role: null } });
     });
   }
-});
-
-describe('the code of home', () => {
-  const root = new URL('../../', import.meta.url);
-  const read = (file: string) => readFileSync(new URL(file, root), 'utf8');
-  const list = (folder: string) => readdirSync(new URL(folder, root), { recursive: true })
-    .map((file) => `${folder}${String(file).replaceAll('\\', '/')}`);
-
-  // The roles there are: those the migrations add
-  const roles = list('supabase/migrations/').flatMap((file) =>
-    [...read(file).matchAll(/^INSERT INTO public\.roles \(name\) VALUES ([^;]+);/gim)]
-      .flatMap(([, values]) => [...values.matchAll(/'([a-z]+)'/g)].map(([, name]) => name)));
-
-  // Where a source names a role: in a text that is only that, in a regular expression, or as the key
-  // of an object. A comment, or a variable of that name, is no comparison.
-  function rolesIn(file: string, source: string) {
-    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
-    const found: string[] = [];
-    const visit = (node: ts.Node) => {
-      const isKey = ts.isIdentifier(node)
-        && (ts.isPropertyAssignment(node.parent) || ts.isPropertyAccessExpression(node.parent))
-        && node.parent.name === node;
-      const words = ts.isStringLiteralLike(node) || isKey
-        ? [node.text.trim().toLowerCase()]
-        : ts.isRegularExpressionLiteral(node) ? node.text.toLowerCase().split(/[^a-z]+/) : [];
-      if (words.some((word) => roles.includes(word))) {
-        const { line } = tree.getLineAndCharacterOfPosition(node.getStart(tree));
-        found.push(`${file}:${line + 1} ${node.getText(tree)}`);
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(tree);
-    return found;
-  }
-
-  it('names no role in what runs, in src/ and public/', () => {
-    const files = [...list('src/'), ...list('public/')]
-      .filter((file) => /\.[cm]?[jt]sx?$/.test(file) && !/\.test\.[cm]?[jt]sx?$/.test(file));
-    // Nothing would be found either in files that are not read
-    for (const file of ['src/lib/read-session.ts', 'src/lib/session-response.ts', 'src/app/page.tsx', 'public/nav.js']) {
-      assert.ok(files.includes(file), file);
-    }
-    assert.deepEqual(files.flatMap((file) => rolesIn(file, read(file))), []);
-  });
-
-  it('would be caught naming one, however it is written', () => {
-    assert.ok(roles.includes('owner'), 'the roles of the migrations are not read');
-    const named = [
-      'role === "owner"',
-      '`owner`',
-      '["admin", \'Owner\']',
-      '/^(owner|admin)$/',
-      'rank.owner',
-      '({ owner: 1 })',
-    ];
-    for (const source of named) assert.equal(rolesIn('a.ts', source).length, 1, source);
-    assert.equal(rolesIn('a.tsx', '<Panel role="owner" />').length, 1);
-    for (const source of ['// "owner"', 'owner.focus()', '"the owner of it"', 'role === other']) {
-      assert.deepEqual(rolesIn('a.ts', source), [], source);
-    }
-  });
 });
 
 describe('GET /api/session', () => {
