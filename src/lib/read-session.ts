@@ -42,6 +42,8 @@ export async function readSession(): Promise<Session | null | typeof UNKNOWN> {
     if (NOBODY_NAMES.includes(error.name) || NOBODY_CODES.includes(error.code ?? '')) return null;
     // When a renewal fails, the package removes the session only if Supabase says, by the code of its
     // answer, that it is over. After any other refusal the cookies stay: it is not known.
+    // `holdsSession` does not see the package's kept copy (`…-kept-<id>`): with only that one left,
+    // this says nobody although it is not known.
     return holdsSession((await cookies()).getAll()) ? UNKNOWN : null;
   }
   // As the package's own `getSession` reads them

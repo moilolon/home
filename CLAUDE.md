@@ -128,14 +128,18 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   not its key's, or `bad_jwt`, `session_expired`, `session_not_found` or `user_not_found` from
   Supabase). `bad_jwt` counts although the refresh token may still be good (a revoked signing key,
   or a token that expires while its renewal gets a 429): then the visitor looks signed out until
-  they sign in again, but a forged cookie does not keep the marker for ever.
+  they sign in again, but a forged cookie does not keep the marker for ever. One case is not sure
+  and still says nobody: the browser has lost the session cookie, only the package's kept copy
+  (`…-kept-<id>`) is left, and its renewal is answered with an error (a 429, a 5xx, a refusal).
 - Anything else (no answer, a 429, a 5xx, a refused publishable key, signing keys that cannot be
   read, a renewal that the hook or a ban refuses) is a 503, and the sites keep what they knew. home
   changes no cookie in it, but it may carry the session the package renewed before the failure: the
   old refresh token is spent. The package's `getSession` gives `null` for both, so
   `src/lib/read-session.ts` reads the error itself. So somebody the hook refuses for good (their row
   was removed) keeps the session cookie and, once their token runs out, gets a 503 on each visit
-  until they sign out.
+  until they sign out, which the account button does not offer them (`nav.js` draws a 503 as
+  nobody), or until their user is deleted in Supabase Auth (*Remove them*,
+  `.claude/rules/supabase.md`).
 - The back link of `/login` names the site `next` belongs to and goes to its root (not the page,
   which may be private); `src/lib/sites.ts` reads the names from `SITES` in `public/nav.js`, so
   its entries keep their one-line form.
@@ -148,8 +152,9 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   package removes its own: with `AUTH_COOKIE_DOMAIN`, first the one of the host alone and then the
   one of the domain. A sign-in also removes a marker of the host alone before it writes its own. The
   package has others beside that of the session, all `httpOnly` (auth's `CLAUDE.md`): a sign-out
-  removes them, and leaves `sb-<ref>-auth-token-signed-out`, with the ids of the sessions it was
-  asked to end and no token, for as long as an access token lasts.
+  removes them, and leaves `sb-<ref>-auth-token-signed-out`, with the ids of the sessions
+  signed out, those of an earlier sign-out that it still held too, and no token, for as long as an
+  access token lasts.
 - The value of `moilolon-session` is the mark of the session, so that a site can tell that what it
   keeps is of another one: the first 128 bits, as 32 hex digits, of SHA-256 over
   `moilolon-session:` and the `session_id` claim (`sessionMark` in `src/lib/auth.ts`). It stays
