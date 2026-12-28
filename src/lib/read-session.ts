@@ -1,8 +1,7 @@
 // Who is visiting, for /api/session. The `getSession` of @moilolon/auth answers `null` both when
 // there is nobody and when Supabase could not be asked; home has to tell them apart.
 import { createClient, type Session } from '@moilolon/auth';
-import { cookies, headers } from 'next/headers.js';
-import { holdsSession } from './auth.ts';
+import { headers } from 'next/headers.js';
 
 /** Supabase could not say who is visiting: there may be a session. */
 export const UNKNOWN = 'unknown';
@@ -11,11 +10,19 @@ export const UNKNOWN = 'unknown';
 // time, so that it is not waited for again. It removes the one a browser sends.
 const UNREACHABLE_HEADER = 'x-moilolon-auth-unreachable';
 
-// What Supabase answers about a token that is not good. Any other error does not say that the session
-// is over: a 429, a 5xx, no answer, a refusal of home itself (a wrong publishable key), or a renewal
-// that the hook or a ban refuses.
+// What Supabase answers about a token that is not good, or a session that is over when it is renewed:
+// the codes for which the package removes one, and `bad_jwt`. supabase-js turns `session_not_found`
+// into an `AuthSessionMissingError`, with no code. Any other error does not say that the session is
+// over: a 429, a 5xx, no answer, a refusal of home itself (a wrong publishable key), or a renewal that
+// the hook or a ban refuses.
 const NOBODY_NAMES = ['AuthInvalidJwtError', 'AuthSessionMissingError'];
-const NOBODY_CODES = ['bad_jwt', 'session_expired', 'user_not_found'];
+const NOBODY_CODES = [
+  'bad_jwt',
+  'refresh_token_already_used',
+  'refresh_token_not_found',
+  'session_expired',
+  'user_not_found',
+];
 
 // What `getClaims` throws, and does not return, for a token whose `alg` is not the one of its key:
 // supabase-js for one it does not know, and Node.js when the key is of another kind. A key that is
@@ -39,12 +46,10 @@ export async function readSession(): Promise<Session | null | typeof UNKNOWN> {
 
   const { data, error } = answer;
   if (error) {
-    if (NOBODY_NAMES.includes(error.name) || NOBODY_CODES.includes(error.code ?? '')) return null;
-    // When a renewal fails, the package removes the session only if Supabase says, by the code of its
-    // answer, that it is over. After any other refusal the cookies stay: it is not known.
-    // `holdsSession` does not see the package's kept copy (`…-kept-<id>`): with only that one left,
-    // this says nobody although it is not known.
-    return holdsSession((await cookies()).getAll()) ? UNKNOWN : null;
+    // By the error alone and not by the cookies that are left: the session may be only in the package's
+    // kept copy (`…-kept-<id>`), and that of another person stays when the visitor's session is over.
+    const isNobody = NOBODY_NAMES.includes(error.name) || NOBODY_CODES.includes(error.code ?? '');
+    return isNobody ? null : UNKNOWN;
   }
   // As the package's own `getSession` reads them
   const claims = data?.claims;

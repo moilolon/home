@@ -378,6 +378,53 @@ describe('/logout', () => {
     }
   });
 
+  // Every argument of every line written on the server while it signs out
+  async function logged(status: number, body: unknown) {
+    answer = () => (status === 204
+      ? new Response(null, { status })
+      : Response.json(body, { status }));
+    const methods = (['debug', 'error', 'info', 'log', 'warn'] as const)
+      .map((name) => mock.method(console, name, () => {}));
+    try {
+      const response = await logout.POST(
+        request('/logout', { method: 'POST', cookies: signedIn() }),
+      );
+      assert.equal(response.status, 303);
+      assert.ok(removed(response, 'sb-fake-auth-token'));
+      assert.ok(removed(response, 'moilolon-session'));
+      return methods.flatMap((method) => method.mock.calls.map((call) => call.arguments));
+    } finally {
+      for (const method of methods) method.mock.restore();
+    }
+  }
+
+  it('logs the code and the status of a sign-out that failed, and nothing else of it', async () => {
+    const message = `u1 someone@example.com ${SESSION_ID} refresh`;
+    const body = { error_code: 'some_code', message, user: { id: 'u1' } };
+    assert.deepEqual(await logged(403, body), [
+      ['Sign-out failed', { code: 'some_code', status: 403 }],
+    ]);
+    // supabase-js gives no code with a 5xx
+    assert.deepEqual(await logged(500, body), [
+      ['Sign-out failed', { code: undefined, status: 500 }],
+    ]);
+  });
+
+  it('logs the code of a failed sign-out only when it has the form of those of Supabase', async () => {
+    const line = (code?: string) => [['Sign-out failed', { code, status: 403 }]];
+    for (const code of ['bad_jwt', 'conflict']) {
+      assert.deepEqual(await logged(403, { error_code: code }), line(code));
+    }
+    const { access_token } = session();
+    for (const code of [access_token, 'k3vq8zt1mw5p', `bad_jwt ${access_token}`, 'bad_jwt\n']) {
+      assert.deepEqual(await logged(403, { error_code: code }), line(), code);
+    }
+  });
+
+  it('logs nothing when the sign-out goes well', async () => {
+    assert.deepEqual(await logged(204, null), []);
+  });
+
   it('refuses a POST from another web', async () => {
     const foreign: Record<string, string>[] = [
       { origin: 'https://evil.com' },

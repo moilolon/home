@@ -36,14 +36,17 @@ let kids = 0;
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const OTHER_ID = '99999999-2222-4333-8444-555555555555';
-interface TokenOptions { left?: number; alg?: string; id?: string | null; age?: number }
+interface TokenOptions { left?: number; alg?: string; id?: string | null; age?: number; sub?: string }
 
 // A session whose access token is signed with the given key, under the project's key id.
-function sessionOf(key: KeyObject, { left = 3600, alg = 'ES256', id = ID, age = 600 }: TokenOptions = {}) {
+function sessionOf(
+  key: KeyObject,
+  { left = 3600, alg = 'ES256', id = ID, age = 600, sub = 'u1' }: TokenOptions = {},
+) {
   kid = `k${++kids}`;
   const expires = Math.floor(Date.now() / 1000) + left;
   const signed = `${base64({ alg, kid })}.${base64({
-    sub: 'u1',
+    sub,
     exp: expires,
     iat: Math.floor(Date.now() / 1000) - age,
     user_role: 'owner',
@@ -57,7 +60,7 @@ function sessionOf(key: KeyObject, { left = 3600, alg = 'ES256', id = ID, age = 
     token_type: 'bearer',
     expires_in: left,
     expires_at: expires,
-    user: { id: 'u1' },
+    user: { id: sub },
   };
 }
 const sessionCookie = (session: unknown) => `sb-fake-auth-token=base64-${base64(session)}`;
@@ -252,7 +255,14 @@ describe('GET /api/session', () => {
     ['for an alg that is not the one of the key', () => cookie(project.privateKey, { alg: 'RS256' }), {}],
     ['for an alg that nobody knows', () => cookie(project.privateKey, { alg: 'none' }), {}],
     ['for a cookie that is no session', () => 'sb-fake-auth-token=junk; moilolon-session=1', {}],
-    ['when the renewal is refused', expired, { token: fails(400, 'refresh_token_not_found') }],
+    ...[
+      'refresh_token_already_used',
+      'refresh_token_not_found',
+      'session_expired',
+      'session_not_found',
+      'user_not_found',
+    ].map((code): [string, () => string, typeof failing] =>
+      [`when the renewal says ${code}`, expired, { token: fails(400, code) }]),
     ['when Supabase says the token is not good', symmetric, { user: fails(403, 'bad_jwt') }],
     ['when Supabase says the session is over', symmetric, { user: fails(403, 'session_not_found') }],
     ['when Supabase says the user is gone', symmetric, { user: fails(403, 'user_not_found') }],
@@ -273,6 +283,7 @@ describe('GET /api/session', () => {
     ['the renewal answers 429', expired, { token: fails(429, 'over_request_rate_limit') }],
     ['the renewal answers 503', expired, { token: fails(503) }],
     ['the hook refuses the renewal', expired, { token: fails(403) }],
+    ['the user is banned', expired, { token: fails(400, 'user_banned') }],
     ['the keys are unreachable', good, { keys: unreachable }],
     ['the keys answer 429', good, { keys: fails(429) }],
     ['the keys answer 500', good, { keys: fails(500) }],
@@ -281,12 +292,15 @@ describe('GET /api/session', () => {
     ['the user is unreachable', symmetric, { user: unreachable }],
     ['the user answers 500', symmetric, { user: fails(500) }],
   ];
-  const isUnknown = ({ response, body, written }: Awaited<ReturnType<typeof ask>>) => {
+  const isUnknown = (
+    { response, body, written }: Awaited<ReturnType<typeof ask>>,
+    [name, value] = ['sb-fake-auth-token', /^base64-/] as [string, RegExp],
+  ) => {
     assert.equal(response.status, 503);
     assert.deepEqual(body, { error: 'unavailable' });
     assert.deepEqual(written, []);
     // The session cookies stay too: the package writes its removals through `cookies()`
-    assert.match(current.testRequest.cookies.get('sb-fake-auth-token')!.value, /^base64-/);
+    assert.match(current.testRequest.cookies.get(name)!.value, value);
     // Without these a site could not read the status
     assert.equal(response.headers.get('access-control-allow-origin'), 'https://dashboard.moilolon.com');
     assert.equal(response.headers.get('access-control-allow-credentials'), 'true');
@@ -299,6 +313,53 @@ describe('GET /api/session', () => {
       isUnknown(await ask(cookies()));
     });
   }
+
+  // The package keeps a copy of a session in a cookie of its own, and reads it when the last sign-in
+  // is of that session. That needs the cookies of the domain.
+  describe('with a kept copy', () => {
+    const KEPT = 'sb-fake-auth-token-kept-0123456789abcdef';
+    const kept = (id: string, sub = 'u1') => {
+      const { access_token } = sessionOf(key, { left: -10, id, sub });
+      return `${KEPT}=${access_token}.refresh-of-${sub}`;
+    };
+    before(() => {
+      process.env.AUTH_COOKIE_DOMAIN = '.moilolon.com';
+    });
+    after(() => {
+      delete process.env.AUTH_COOKIE_DOMAIN;
+    });
+
+    const alone = () => `${kept(ID)}; sb-fake-auth-token-signed-in=${ID}; moilolon-session=1`;
+
+    it('reads the session of the copy when there is no other', async () => {
+      const cookies = alone();
+      failing.token = () => Response.json(sessionOf(key));
+      assert.equal((await ask(cookies)).body.user.name, 'Owner');
+    });
+
+    const refusals: [string, Answer][] = [
+      ['answers 429', fails(429, 'over_request_rate_limit')],
+      ['answers 503', fails(503)],
+      ['is refused by the hook', fails(403)],
+    ];
+    for (const [name, token] of refusals) {
+      it(`answers 503 and changes no cookie when it is all there is and its renewal ${name}`, async () => {
+        failing = { token };
+        isUnknown(await ask(alone()), [KEPT, /\.refresh-of-u1$/]);
+      });
+    }
+
+    it('says nobody and removes the marker when the session is over and the copy is of another person', async () => {
+      failing = { token: fails(400, 'refresh_token_not_found') };
+      const { response, body, written } = await ask(`${expired()}; ${kept(OTHER_ID, 'u2')}`);
+      assert.equal(response.status, 200);
+      assert.deepEqual(body, { user: null });
+      assert.equal(markIn(written), '');
+      // The package may write it again under the name it gives it
+      assert.ok(current.testRequest.cookies.getAll()
+        .some(({ name, value }) => name.includes('-kept-') && value.endsWith('.refresh-of-u2')));
+    });
+  });
 
   it('answers 503 without asking again when Supabase did not answer proxy.ts in time', async () => {
     const cookies = good();
