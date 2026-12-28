@@ -283,6 +283,7 @@ describe('GET /api/session', () => {
     ['the renewal answers 429', expired, { token: fails(429, 'over_request_rate_limit') }],
     ['the renewal answers 503', expired, { token: fails(503) }],
     ['the hook refuses the renewal', expired, { token: fails(403) }],
+    ['the user is banned', expired, { token: fails(400, 'user_banned') }],
     ['the keys are unreachable', good, { keys: unreachable }],
     ['the keys answer 429', good, { keys: fails(429) }],
     ['the keys answer 500', good, { keys: fails(500) }],
