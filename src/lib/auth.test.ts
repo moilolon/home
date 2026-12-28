@@ -38,7 +38,7 @@ const session = () => ({
 
 // Supabase Auth, faked: what was asked of it and what it answers.
 let asked: string[] = [];
-let answer: (url: string) => Response;
+let answer: (url: string, init?: RequestInit) => Response;
 const realFetch = globalThis.fetch;
 
 beforeEach(() => {
@@ -51,10 +51,10 @@ beforeEach(() => {
     if (url.endsWith('/user')) return Response.json({ id: 'u1' });
     return new Response(null, { status: 204 });
   };
-  globalThis.fetch = (async (input: string | URL | Request) => {
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
     asked.push(url);
-    return answer(url);
+    return answer(url, init);
   }) as typeof fetch;
 });
 afterEach(() => {
@@ -334,7 +334,10 @@ describe('/logout', () => {
       ...markerRemoval(scoped),
       ...nextRemoval(scoped),
     ]);
-    assert.ok(asked.some((url) => url.includes('/auth/v1/logout')));
+    assert.deepEqual(
+      asked.filter((url) => url.includes('/logout')),
+      ['https://fake.supabase.co/auth/v1/logout?scope=local'],
+    );
   });
 
   it('leaves only the id of the session in a browser that holds every cookie twice', async () => {
@@ -446,6 +449,113 @@ describe('/logout', () => {
     );
     assert.equal(response.headers.get('location'), '/');
   });
+});
+
+describe('what /logout ends', () => {
+  const HOUR = 60 * 60 * 1000;
+  // The sessions at Supabase, by name, and whether each is still valid
+  let sessions: Map<string, { user: string; valid: boolean }>;
+  // The cookies of the browser with their values. One is its name, domain and path
+  let jar: Map<string, string>;
+
+  function open(name: string, user: string) {
+    sessions.set(name, { user, valid: true });
+    return tokensOf(name, user);
+  }
+
+  function tokensOf(name: string, user: string) {
+    const expires = Math.floor(Date.now() / 1000) + 3600;
+    const claims = { sub: user, session_id: name, exp: expires };
+    return {
+      ...session(),
+      access_token: `${base64({ alg: 'HS256' })}.${base64(claims)}.c2ln`,
+      refresh_token: `refresh-${name}`,
+      expires_at: expires,
+      user: { id: user },
+    };
+  }
+
+  // A browser sends no path nor domain, and home gets what the others wrote for the domain
+  async function visit(
+    route: (request: NextRequest) => Promise<Response>,
+    path: string,
+    method: string,
+  ) {
+    const cookie = [...jar].map(([key, value]) => `${key.split('|')[0]}=${value}`).join('; ');
+    const response = await route(request(path, { method, headers: { cookie } }));
+    for (const line of setCookies(response)) {
+      const [key] = afterLines(new Set(), [line.replace('Max-Age=0', 'Max-Age=1')]);
+      if (line.includes('Max-Age=0')) jar.delete(key);
+      else jar.set(key, line.split(';')[0].split('=').slice(1).join('='));
+    }
+  }
+
+  async function signIn(name: string, user: string) {
+    const opened = open(name, user);
+    const usual = answer;
+    answer = (url, init) => (url.includes('grant_type=pkce') ? Response.json(opened) : usual(url, init));
+    jar.set('sb-fake-auth-token-code-verifier|host|/', stored('verifier'));
+    await visit(callback, '/auth/callback?code=abc', 'GET');
+    answer = usual;
+  }
+
+  beforeEach(() => {
+    sessions = new Map();
+    jar = new Map();
+    const refuse = (status: number, code: string) =>
+      Response.json({ error_code: code, message: 'no' }, { status });
+    answer = (url, init) => {
+      if (url.includes('/token')) {
+        const { refresh_token } = JSON.parse(String(init?.body));
+        const name = refresh_token.replace('refresh-', '');
+        const found = sessions.get(name);
+        if (!found?.valid) return refuse(400, 'refresh_token_not_found');
+        return Response.json(tokensOf(name, found.user));
+      }
+      const token = new Headers(init?.headers).get('authorization')!.split('.')[1];
+      const claims = JSON.parse(Buffer.from(token, 'base64url').toString());
+      if (claims.exp * 1000 < Date.now()) return refuse(403, 'bad_jwt');
+      const found = sessions.get(claims.session_id);
+      if (!found?.valid) return refuse(403, 'session_not_found');
+      if (url.endsWith('/user')) return Response.json({ id: found.user });
+      const isGlobal = new URL(url).searchParams.get('scope') !== 'local';
+      for (const one of sessions.values()) {
+        if (one === found || (isGlobal && one.user === found.user)) one.valid = false;
+      }
+      return new Response(null, { status: 204 });
+    };
+  });
+
+  const cases: [string, [string, string][], number][] = [
+    ['the one session of this browser', [['new', 'ana']], 0],
+    ['an older one of the same person too', [['old', 'ana'], ['new', 'ana']], 0],
+    ['those of two people', [['old', 'eva'], ['new', 'ana']], 0],
+    ['one whose token ran out', [['new', 'ana']], 2 * HOUR],
+    ['an older one and the last, both run out', [['old', 'ana'], ['new', 'ana']], 2 * HOUR],
+  ];
+  for (const [name, signIns, later] of cases) {
+    // The one of the other device stands too for a cookie of another host alone, which home is not
+    // sent either: its session stays valid (CLAUDE.md, *Login*)
+    eachCookieDomain(`${name}, and not the one of another device`, async (scoped) => {
+      open('elsewhere', 'ana');
+      for (const [id, user] of signIns) await signIn(id, user);
+      const held = [...jar.values()].join();
+      // Kept whole, or the tokens would be base64
+      if (signIns.length > 1) assert.ok(held.includes('.refresh-old'), 'a kept copy');
+      mock.timers.enable({ apis: ['Date'], now: Date.now() + later });
+      try {
+        await visit(logout.POST, '/logout', 'POST');
+      } finally {
+        mock.timers.reset();
+      }
+      const valid = [...sessions].filter(([, one]) => one.valid).map(([id]) => id);
+      assert.deepEqual(valid, ['elsewhere']);
+      const domain = scoped ? '.moilolon.com' : 'host';
+      assert.deepEqual([...jar.keys()], [`sb-fake-auth-token-signed-out|${domain}|/`]);
+      const ids = [...jar.values()][0].split('.').sort();
+      assert.deepEqual(ids, signIns.map(([id]) => id).sort());
+    });
+  }
 });
 
 describe('/auth/signin', () => {
