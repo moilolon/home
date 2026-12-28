@@ -62,7 +62,7 @@ The site switcher open, with the three sites under the domain.
 ## 🧭 How it works
 
 - **Built once, served as files.** Vercel builds what is on `main` with Next.js, and the page
-  comes out as static HTML: no function runs when someone visits. It measures with Web
+  comes out as static HTML: no function runs to serve it. It measures with Web
   Analytics and Speed Insights.
 - **Dark and light, English and Spanish.** It starts with the system's theme and the
   browser's language. Both choices are kept in two cookies of the whole domain, so a

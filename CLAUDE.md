@@ -20,10 +20,10 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
   without it), `src/app/layout.tsx` (the `<head>`, the metadata and Vercel Web Analytics and Speed
   Insights), `src/app/globals.css`, the rest of `src/components/`, `src/lib/strings.ts` (the texts
   the page shows, once per language, written by `<Text>` and shown by the CSS according to
-  `<html lang>`; the switcher's label is in `nav.js`, and the `<title>` and the meta descriptions
-  are in English only), `src/lib/preferences.ts` (theme and language: the script inlined in
-  `<head>` that sets them before the first paint, and saving them), `public/nav.js` and
-  `public/favicon.svg`.
+  `<html lang>`; the labels of the switcher and of the account button are in `nav.js`, and the
+  `<title>` and the meta descriptions are in English only), `src/lib/preferences.ts` (theme and
+  language: the script inlined in `<head>` that sets them before the first paint, and saving them),
+  `public/nav.js` and `public/favicon.svg`.
 - `npm run dev` serves it, and `npm run lint`, `npm test` and `npm run build` are what the checks
   run. Lint is ESLint Stylistic as in portfolio, and `public/nav.js` is outside it: it is served
   byte for byte.
@@ -197,8 +197,9 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
 - `next` always passes through the package's `safeNext`, and a POST from another web is refused
   (`src/lib/auth.ts`).
 - The variables are in `.env.example`; `AUTH_COOKIE_DOMAIN` is set only in Production.
-- GitHub only returns to `moilolon.com`, so the whole flow cannot be tried on a preview or in
-  local. The tests (`src/lib/auth.test.ts`) run the routes against a fake Supabase.
+- Supabase only returns a sign-in to `moilolon.com` (`supabase/config.toml`), so the whole flow
+  cannot be tried on a preview or in local. The tests (`src/lib/auth.test.ts`) run the routes
+  against a fake Supabase.
 
 ## Supabase
 

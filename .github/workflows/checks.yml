@@ -2,11 +2,12 @@ name: Run the checks
 
 # What a pull request must pass: lint, tests and build, the local links and files of the page the
 # build writes, and /index.html still being the page. The job "checks" is the status the main
-# ruleset requires. public/nav.js is loaded by every site under moilolon.com and is outside lint
-# and the build, so it must parse (node --check) and its links are looked at too. Links to other
-# sites are links.yml's, monthly: they break from outside, not here. Two caches, both saved from
-# main and shared with every branch: npm's downloads (setup-node) and Next.js's build cache
-# (.next/cache).
+# ruleset requires. public/nav.js is loaded by every site under moilolon.com and is outside lint,
+# and the build only reads its SITES, as text: so it must parse (node --check), and its links and
+# the README's are looked at too. Links to other sites are links.yml's, monthly and when a file
+# with links changes: they break from outside, not here. Two caches: npm's downloads (setup-node)
+# and Next.js's build cache (.next/cache). Those main saves are shared with every branch; those a
+# pull request saves are its own.
 on:
   pull_request:
   push:
@@ -70,11 +71,12 @@ jobs:
           test "$index" = 200
           cmp "$RUNNER_TEMP/root.html" "$RUNNER_TEMP/index.html"
 
-      # nav.js is served as it is: nothing else reads it before the other sites load it.
+      # nav.js is served as it is. Lint leaves it out and the build only reads its SITES, as text, so
+      # neither says whether it parses; the tests run it, and this names the fault by itself.
       - name: nav.js parses
         run: node --check public/nav.js
 
-      # The page the build wrote is served from public/ and /_next/, so absolute links are
+      # The files the page asks for are served from public/ and /_next/, so absolute links are
       # looked for in public/ and the build's own files are not checked.
       - name: The local links and files exist
         uses: lycheeverse/lychee-action@v2
