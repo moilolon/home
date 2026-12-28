@@ -410,6 +410,17 @@ describe('/logout', () => {
     ]);
   });
 
+  it('logs the code of a failed sign-out only when it has the form of those of Supabase', async () => {
+    const line = (code?: string) => [['Sign-out failed', { code, status: 403 }]];
+    for (const code of ['bad_jwt', 'conflict']) {
+      assert.deepEqual(await logged(403, { error_code: code }), line(code));
+    }
+    const { access_token } = session();
+    for (const code of [access_token, 'k3vq8zt1mw5p', `bad_jwt ${access_token}`, 'bad_jwt\n']) {
+      assert.deepEqual(await logged(403, { error_code: code }), line(), code);
+    }
+  });
+
   it('logs nothing when the sign-out goes well', async () => {
     assert.deepEqual(await logged(204, null), []);
   });
