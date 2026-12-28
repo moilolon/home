@@ -37,6 +37,20 @@ describe('the roles of the migrations', () => {
       assert.throws(() => rolesOf(`${good}\n${sql}`), /a role is added with INSERT INTO/, sql);
     }
   });
+
+  it('are read, and counted, with the table or its schema in double quotes', () => {
+    for (const table of ['public."roles"', '"public"."roles"', '"public".roles']) {
+      assert.deepEqual(rolesOf(`INSERT INTO ${table} (name) VALUES ('family');`), ['family'], table);
+      assert.throws(() => rolesOf(`${good}\nINSERT INTO ${table} VALUES ('friend');`), /a role is added with INSERT INTO/, table);
+    }
+  });
+
+  it('are one word in lowercase: another name fails, and the failure says it and its file', () => {
+    for (const name of ['Friend', 'friend2', 'best-friend', 'best friend', 'niña', 'friend\'\'s', '']) {
+      const sql = `INSERT INTO public.roles (name) VALUES ('family'), ('${name}');`;
+      assert.throws(() => rolesOf(sql, '006_add_roles.sql'), (error: Error) => error.message.startsWith(`006_add_roles.sql: '${name}' is not a role`), name);
+    }
+  });
 });
 
 describe('the code of home', () => {
@@ -46,7 +60,7 @@ describe('the code of home', () => {
     .map((file) => `${folder}${String(file).replaceAll('\\', '/')}`);
 
   // Those the migrations add, also one removed later
-  const roles = rolesOf(list('supabase/migrations/').map(read).join('\n'));
+  const roles = list('supabase/migrations/').flatMap((file) => rolesOf(read(file), file));
 
   // The name of a property where an object is written, read or taken apart, of a method or of a
   // member of an enum
