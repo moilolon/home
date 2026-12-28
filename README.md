@@ -55,7 +55,7 @@ The site switcher open, with the three sites under the domain.
 | 🔑 | `src/app/login/` and beside | The GitHub sign-in the sites share, sign-out and who is signed in |
 | 🖼️ | `assets/` | The cover, icon and social preview, drawn by `draw-images.ps1`, and the captures of the page in `screenshots/` |
 | 🗄️ | `supabase/` | The migrations and the sign-in settings of the Supabase project the sites share |
-| 🤖 | `.github/` | Checks on every pull request, a monthly link check and Dependabot |
+| 🤖 | `.github/` | Checks on every pull request, a link check (monthly, and when a file with links changes) and Dependabot |
 
 ---
 

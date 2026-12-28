@@ -1,13 +1,13 @@
 name: Run the checks
 
 # What a pull request must pass: lint, tests and build, the local links and files of the page the
-# build writes, and /index.html still being the page. The job "checks" is the status the main
-# ruleset requires. public/nav.js is loaded by every site under moilolon.com and is outside lint,
-# and the build only reads its SITES, as text: so it must parse (node --check), and its links and
-# the README's are looked at too. Links to other sites are links.yml's, monthly and when a file
-# with links changes: they break from outside, not here. Two caches: npm's downloads (setup-node)
-# and Next.js's build cache (.next/cache). Those main saves are shared with every branch; those a
-# pull request saves are its own.
+# build writes, of public/nav.js and of the README, and /index.html still being the page. The job
+# "checks" is the status the main ruleset requires. public/nav.js is loaded by every site under
+# moilolon.com and is outside lint, and the build only reads its SITES, as text: so it must parse
+# (node --check). Links to other sites are links.yml's: monthly, as they break from outside, and
+# when a file with links changes. Two caches: npm's downloads (setup-node) and Next.js's build
+# cache (.next/cache). What main saves is shared with every branch; what a pull request saves is
+# its own.
 on:
   pull_request:
   push:
@@ -40,10 +40,10 @@ jobs:
       - run: npm run lint
       - run: npm test
 
-      # The build is the type check, and it writes the page. The login routes read Supabase's
-      # address and publishable key when a request reaches them, and nothing here sends one (the
-      # server below only serves the page); filler values on the build, so it never needs a real
-      # one.
+      # The build is the type check, and it writes the page. It passes without Supabase's address
+      # and publishable key (links.yml gives it none): the login routes read them when a request
+      # reaches them, and nothing here sends one (the server below only serves the page). The
+      # filler values are there so that no real one is ever put here.
       - run: npm run build
         env:
           SUPABASE_URL: https://ci-placeholder.supabase.co
@@ -71,8 +71,9 @@ jobs:
           test "$index" = 200
           cmp "$RUNNER_TEMP/root.html" "$RUNNER_TEMP/index.html"
 
-      # nav.js is served as it is. Lint leaves it out and the build only reads its SITES, as text, so
-      # neither says whether it parses; the tests run it, and this names the fault by itself.
+      # nav.js is served as it is. Lint leaves it out and the build only reads its SITES, as text.
+      # The tests run it before this step, so one that does not parse already stops the job there:
+      # this is a second check, for the day they no longer run the whole file.
       - name: nav.js parses
         run: node --check public/nav.js
 

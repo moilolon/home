@@ -9,7 +9,8 @@ broken** or **Proposal**.
 
 For a bug, say which page and browser you saw it in, whether the theme or language was set,
 and what you expected. If it is about the site switcher, mention the site you were on, since
-`nav.js` is loaded by every site under the domain. A new site or link is best asked for as an idea.
+`nav.js` is loaded by every site under the domain. A new site or link is best asked for as a
+**Proposal**.
 
 ## Pull requests
 

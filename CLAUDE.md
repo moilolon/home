@@ -59,7 +59,8 @@ spikes and phases (`.claude/rules/orchestration.md` has the roles and the proces
   shows instead of the name of `SITES`, which the switcher keeps showing: to rename a site, change
   both (`src/lib/cards.test.ts` fails when the English title is not that name). An id of
   `CARD_TEXTS` that is not in `SITES`, or a `nav.js` that cannot be read, fails the build. No test
-  has to change: they take the sites from `SITES` and `CARD_TEXTS`.
+  has to change: they take the sites from `SITES` and `CARD_TEXTS`. The README names the sites too:
+  its table, *A look* and the captures.
 - The names of the language switch, the theme button and the grid are texts too: a `<Text>` in a
   `.sr-only`, inside the button or pointed to with `aria-labelledby`. Never hide one with
   `display: none`, `hidden`, `aria-hidden` or `inert`: a name pointed to then joins the two

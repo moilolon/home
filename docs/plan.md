@@ -44,11 +44,10 @@ A phase that finds one of these facts wrong, or a new one, corrects this list in
 
 Where everything is: `CLAUDE.md`, *Structure* for the page, *`nav.js`* and *Login*; and
 `.claude/rules/supabase.md` for `supabase/`. What a phase that adds a site touches, and in what
-order: *Adding a site*, in *Structure*. Its card comes from its entry in `SITES`
-(`public/nav.js`), and `src/app/page.tsx` does not change. The entry, the texts and the drawing
-are lines added to shared files: where two such phases conflict in them, both are kept. Of the
-version of `@moilolon/auth` only one stays, and it has to allow both hosts. A phase that
-rewrites `public/nav.js` or `src/app/globals.css` rewrites a shared file:
+order: *Adding a site*, in *Structure*. The entry in `SITES`, the texts and the drawing are lines
+added to shared files: where two such phases conflict in them, both are kept. Of the version of
+`@moilolon/auth` only one stays, and it has to allow both hosts. A phase that rewrites
+`public/nav.js` or `src/app/globals.css` rewrites a shared file:
 `.claude/rules/orchestration.md`, *A phase*, says what that asks of it.
 
 ## 4. How a phase is proven and merged
@@ -61,6 +60,8 @@ In this repo:
   *Structure*).
 - **Proof:** the preview Vercel deploys for the pull request, opened in both themes and both
   languages by whoever built it.
+- **A migration** is applied and verified before its pull request is merged:
+  `.claude/rules/supabase.md`, *Applying*.
 - **Waits for the owner:** nothing beyond the common rule. A change to what `nav.js` shows or
   accepts is said in the pull request body (`.claude/rules/git-workflow.md`, *This repo*).
 

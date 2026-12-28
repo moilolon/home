@@ -1,4 +1,5 @@
-// Every text the page shows, once per language. The switcher's label is in public/nav.js.
+// Every text the page shows, once per language. The labels of the switcher and of the account
+// button are in public/nav.js.
 export const LANGS = ['en', 'es'] as const;
 
 export type Lang = (typeof LANGS)[number];
