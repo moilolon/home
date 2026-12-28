@@ -24,6 +24,7 @@ registerHooks({
 const { getSession, updateSession } = await import('@moilolon/auth');
 const { GET } = await import('../app/api/session/route.ts');
 const { GET: callback } = await import('../app/auth/callback/route.ts');
+const { proxy } = await import('../proxy.ts');
 
 const pair = () => generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const project = pair();
@@ -426,6 +427,47 @@ describe('GET /api/session', () => {
     isUnknown(await ask(cookies, headers));
     assert.equal(asked, 0);
   });
+
+  // The request as Next.js gives it to the route: with the headers proxy.ts says, and no other.
+  const throughProxy = async (cookies: string) => {
+    const forwarded = await proxy(new NextRequest('https://moilolon.com/api/session', {
+      headers: { cookie: cookies, origin: 'https://dashboard.moilolon.com' },
+    }));
+    const names = forwarded.headers.get('x-middleware-override-headers')?.split(',') ?? [];
+    const { cookie: sent = '', ...headers } = Object.fromEntries(names.map((name) =>
+      [name, forwarded.headers.get(`x-middleware-request-${name}`) ?? '']));
+    return { forwarded, sent, headers };
+  };
+
+  const refused: [string, Answer][] = [
+    ['with a 500', fails(500)],
+    ['with a 429', fails(429, 'over_request_rate_limit')],
+    ['with the 403 of the hook', fails(403)],
+    ['because of a ban', fails(400, 'user_banned')],
+  ];
+  for (const [name, refusal] of refused) {
+    it(`answers 503 without asking again when the renewal is refused to proxy.ts ${name}`, async (t) => {
+      // What is told serves for 10 s: the clocks stand still, so a stall of the machine is no time
+      t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+      const now = performance.now();
+      t.mock.method(performance, 'now', () => now);
+      let renewals = 0;
+      // Asked again, Supabase would say that the session is over, and the route that there is nobody
+      failing.token = () => {
+        renewals += 1;
+        return renewals === 1 ? refusal() : fails(400, 'refresh_token_not_found')();
+      };
+      const { forwarded, sent, headers } = await throughProxy(expired());
+      // The name is the package's own, so a change of it fails here
+      const TOLD = 'x-moilolon-auth-refused';
+      assert.ok(headers[TOLD], 'told to the route');
+      assert.equal(forwarded.headers.has(TOLD), false);
+      const asking = await ask(sent, headers);
+      isUnknown(asking);
+      assert.equal(asking.response.headers.has(TOLD), false);
+      assert.equal(renewals, 1);
+    });
+  }
 
   // The last one: supabase-js keeps these keys in memory, and no later case could read others.
   it('answers 503 and changes no cookie when the keys are not a list', async () => {
