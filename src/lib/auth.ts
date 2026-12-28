@@ -127,12 +127,6 @@ export function keepNext(response: NextResponse, next: string | null) {
   }
 }
 
-/** `sb-<project ref>-auth-token`, whole or in chunks. */
-export function holdsSession(cookies: { name: string; value: string }[]) {
-  return cookies.some(({ name, value }) =>
-    value !== '' && /^sb-.+-auth-token(\.\d+)?$/.test(name));
-}
-
 /** The one return URL Supabase knows: /auth/callback beside the sign-in. */
 export function callbackUrl() {
   const login = process.env.AUTH_LOGIN_URL?.trim() || 'https://moilolon.com/login';
