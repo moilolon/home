@@ -118,8 +118,8 @@ The one sign-in of the sites, with GitHub, on `@moilolon/auth` (repo `moilolon/a
 is the package's, in `httpOnly` cookies of the domain, and there is no secret key in this repo.
 
 - Routes: `/login` (the button; `?next=` is where to return), `POST /auth/signin` (starts the
-  OAuth flow), `GET /auth/callback` (the one return URL Supabase knows), `POST /logout` (a GET
-  answers 405), `/no-access` (static) and `/api/session` (who is signed in: name, avatar and
+  OAuth flow), `GET /auth/callback` (the one return URL home gives Supabase), `POST /logout` (a
+  GET answers 405), `/no-access` (static) and `/api/session` (who is signed in: name, avatar and
   role, or nobody; no cache, and CORS with credentials only for the exact origin of an allowed
   host). home has no private route.
 - `/api/session` says nobody (and removes `moilolon-session`, whether or not session cookies came)

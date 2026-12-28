@@ -66,9 +66,12 @@ each site (portfolio's server client).
 
 ## Settings
 
-- `supabase/config.toml` declares only what this repo manages: the CLI pushes only the
+- `supabase/config.toml` declares only the settings this repo manages: the CLI pushes only the
   properties written in it, and the rest of the project stays as it is. Do not paste in the
   whole file `supabase config pull` writes.
+- What an integration writes in the project, in a setting the file names, must be copied into the
+  file, or the next push takes it back. So `additional_redirect_urls` has, after the callback of
+  production, the twelve addresses of the previews that Vercel's Supabase integration added.
 - GitHub is the only provider and the email one is off. The OAuth app (`moilolon-auth`) keeps
   its id and secret in the project; `config.toml` reads them from `env(...)`.
 - Secrets live in `supabase/.env` (git-ignored; the names are in `supabase/.env.example`).

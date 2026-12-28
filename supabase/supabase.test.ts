@@ -343,10 +343,23 @@ describe('config.toml', () => {
     }
   });
 
-  it('keeps one return URL on moilolon.com, and no anonymous sign-ins or manual linking', () => {
+  it('returns to the callback of moilolon.com or to a preview of a site, and nowhere else', () => {
     assert.match(declared, /site_url = "https:\/\/moilolon\.com"/);
     const urls = declared.match(/additional_redirect_urls = \[([^\]]*)\]/);
-    assert.deepEqual(urls![1].match(/"[^"]*"/g), ['"https://moilolon.com/auth/callback"']);
+    const previews = ['dashboard', 'home', 'portfolio'].flatMap((site) => [
+      `https://${site}-moilolon-projects.vercel.app/`,
+      `https://${site}-moilolon-projects.vercel.app/**`,
+      `https://${site}-*-moilolon-projects.vercel.app`,
+      `https://${site}-*-moilolon-projects.vercel.app/**`,
+    ]);
+    // Whole lines, so that an address in single quotes, or two in one line, are seen too
+    assert.deepEqual(
+      urls![1].trim().split(/\s*\n\s*/),
+      ['https://moilolon.com/auth/callback', ...previews].map((url) => `"${url}",`),
+    );
+  });
+
+  it('allows no anonymous sign-ins and no manual linking', () => {
     assert.match(declared, /enable_anonymous_sign_ins = false/);
     assert.match(declared, /enable_manual_linking = false/);
   });
