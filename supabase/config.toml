@@ -9,9 +9,14 @@ project_id = "moilolon"
 
 [auth]
 site_url = "https://moilolon.com"
+# The list is exact on purpose: Supabase returns a sign-in to whatever matches it, so no preview
+# address and no pattern goes in it.
 additional_redirect_urls = [
   "https://moilolon.com/auth/callback",
 ]
+# How long an access token lasts, in seconds. The one of a session that has ended, or of a person
+# who was removed, is good until it runs out: ten minutes, not the hour Supabase gives by default.
+jwt_expiry = 600
 # GitHub is the only way in: no anonymous users, and no linking of other identities by hand.
 enable_anonymous_sign_ins = false
 enable_manual_linking = false

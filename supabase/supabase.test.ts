@@ -292,6 +292,8 @@ describe('verify.sql', () => {
 describe('config.toml', () => {
   const config = read(new URL('config.toml', dir));
   const declared = config.replace(/^\s*#.*$/gm, '');
+  // Only the [auth] table: the CLI does not read these settings in another one
+  const auth = declared.split(/^(?=\[)/m).find((table) => table.startsWith('[auth]\n'));
 
   it('holds no literal secret: every secret is read from the environment', () => {
     const secrets = [...declared.matchAll(/^\s*(\w*(?:secret|client_id|password|token|key)\w*)\s*=\s*(.+)$/gim)];
@@ -343,12 +345,23 @@ describe('config.toml', () => {
     }
   });
 
-  it('keeps one return URL on moilolon.com, and no anonymous sign-ins or manual linking', () => {
+  it('returns to the callback of moilolon.com and nowhere else', () => {
     assert.match(declared, /site_url = "https:\/\/moilolon\.com"/);
-    const urls = declared.match(/additional_redirect_urls = \[([^\]]*)\]/);
-    assert.deepEqual(urls![1].match(/"[^"]*"/g), ['"https://moilolon.com/auth/callback"']);
+    const urls = auth?.match(/additional_redirect_urls = \[([^\]]*)\]/);
+    // Whole lines, so that an address in single quotes, or two in one line, are seen too
+    assert.deepEqual(
+      urls?.[1].trim().split(/\s*\n\s*/),
+      ['"https://moilolon.com/auth/callback",'],
+    );
+  });
+
+  it('allows no anonymous sign-ins and no manual linking', () => {
     assert.match(declared, /enable_anonymous_sign_ins = false/);
     assert.match(declared, /enable_manual_linking = false/);
+  });
+
+  it('makes an access token last ten minutes', () => {
+    assert.deepEqual(auth?.match(/^[ \t]*jwt_expiry\b.*$/gm), ['jwt_expiry = 600']);
   });
 });
 

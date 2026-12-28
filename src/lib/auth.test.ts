@@ -131,7 +131,7 @@ const undated = (lines: string[]) => lines.map((line) =>
 
 /**
  * What a sign-out of @moilolon/auth leaves, for a visit still running: the id of the session, for
- * the life of an access token. Whole, so that a token in it would fail.
+ * an hour, the least the package gives it. Whole, so that a token in it would fail.
  */
 const signedOutLine = (scoped: boolean) =>
   `sb-fake-auth-token-signed-out=${SESSION_ID}; Path=/; Max-Age=3600; `
