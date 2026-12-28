@@ -55,14 +55,14 @@ The site switcher open, with the three sites under the domain.
 | 🔑 | `src/app/login/` and beside | The GitHub sign-in the sites share, sign-out and who is signed in |
 | 🖼️ | `assets/` | The cover, icon and social preview, drawn by `draw-images.ps1`, and the captures of the page in `screenshots/` |
 | 🗄️ | `supabase/` | The migrations and the sign-in settings of the Supabase project the sites share |
-| 🤖 | `.github/` | Checks on every pull request, a monthly link check and Dependabot |
+| 🤖 | `.github/` | Checks on every pull request, a link check (monthly, and when a file with links changes) and Dependabot |
 
 ---
 
 ## 🧭 How it works
 
 - **Built once, served as files.** Vercel builds what is on `main` with Next.js, and the page
-  comes out as static HTML: no function runs when someone visits. It measures with Web
+  comes out as static HTML: no function runs to serve it. It measures with Web
   Analytics and Speed Insights.
 - **Dark and light, English and Spanish.** It starts with the system's theme and the
   browser's language. Both choices are kept in two cookies of the whole domain, so a
