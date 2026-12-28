@@ -446,7 +446,11 @@ describe('GET /api/session', () => {
     ['because of a ban', fails(400, 'user_banned')],
   ];
   for (const [name, refusal] of refused) {
-    it(`answers 503 without asking again when the renewal is refused to proxy.ts ${name}`, async () => {
+    it(`answers 503 without asking again when the renewal is refused to proxy.ts ${name}`, async (t) => {
+      // What is told serves for 10 s: the clocks stand still, so a stall of the machine is no time
+      t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+      const now = performance.now();
+      t.mock.method(performance, 'now', () => now);
       let renewals = 0;
       // Asked again, Supabase would say that the session is over, and the route that there is nobody
       failing.token = () => {
