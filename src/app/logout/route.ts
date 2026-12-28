@@ -8,7 +8,10 @@ export async function POST(request: NextRequest) {
 
   const response = seeOther((await formNext(request)) ?? '/');
   try {
-    await createRouteClient(request, response).auth.signOut();
+    // It returns what went wrong at Supabase, where a session may still be valid. Only these two are
+    // logged: the message, or the whole error, could say whose it is.
+    const { error } = await createRouteClient(request, response).auth.signOut();
+    if (error) console.error('Sign-out failed', { code: error.code, status: error.status });
   } catch {
     // The package removes the session cookies whatever happened to the request to Supabase
   }
