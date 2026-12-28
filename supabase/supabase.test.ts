@@ -292,26 +292,52 @@ describe('verify.sql', () => {
 describe('config.toml', () => {
   const config = read(new URL('config.toml', dir));
   const declared = config.replace(/^\s*#.*$/gm, '');
-  // Only the [auth] table: the CLI does not read these settings in another one
-  const auth = declared.split(/^(?=\[)/m).find((table) => table.startsWith('[auth]\n'));
+  // Every line has to be a header or a setting written in the one form this file uses: another that
+  // TOML allows (a quoted or dotted key, an indented header) stays in `unread`, and fails
+  const LINE = /^(?:\[([\w.]+)\]|(\w+) = ("[^"\n]*"|true|false|\d+|\[[^\]]*\]))$/gm;
+  const tables = [''];
+  const settings: { table: string; key: string; value: string }[] = [];
+  for (const [, table, key, value] of declared.matchAll(LINE)) {
+    if (table) tables.push(table);
+    else settings.push({ table: tables.at(-1)!, key, value });
+  }
+  const unread = declared.replace(LINE, '').trim();
+  // The values of a setting in its own table: the CLI does not read it in another one
+  const valuesOf = (table: string, key: string) => {
+    assert.equal(unread, '', 'a line that this test cannot read');
+    return settings.filter((setting) => setting.table === table && setting.key === key)
+      .map(({ value }) => value);
+  };
 
   it('holds no literal secret: every secret is read from the environment', () => {
-    const secrets = [...declared.matchAll(/^\s*(\w*(?:secret|client_id|password|token|key)\w*)\s*=\s*(.+)$/gim)];
+    assert.equal(unread, '', 'a line that this test cannot read');
+    const secrets = settings.filter(({ key }) => /secret|client_id|password|token|key/i.test(key));
     assert.ok(secrets.length >= 2);
-    for (const [, name, value] of secrets) {
-      assert.match(value.trim(), /^"env\(SUPABASE_[A-Z0-9_]+\)"$/, `${name} must be env(...)`);
+    for (const { key, value } of secrets) {
+      assert.match(value, /^"env\(SUPABASE_[A-Z0-9_]+\)"$/, `${key} must be env(...)`);
     }
   });
 
   it('declares GitHub as the only provider and both hooks on public functions', () => {
-    assert.match(declared, /\[auth\.external\.github\]\s+enabled = true/);
-    assert.match(declared, /\[auth\.email\]\s+enabled = false/);
-    assert.deepEqual(
-      [...declared.matchAll(/^\[auth\.external\.(\w+)\]/gm)].map((match) => match[1]),
-      ['github'],
-    );
-    assert.match(declared, /\[auth\.hook\.before_user_created\]\s+enabled = true\s+uri = "pg-functions:\/\/postgres\/public\/before_user_created_hook"/);
-    assert.match(declared, /\[auth\.hook\.custom_access_token\]\s+enabled = true\s+uri = "pg-functions:\/\/postgres\/public\/custom_access_token_hook"/);
+    // No other table: one may open another way in, and a [remotes.<name>] of the project takes the
+    // place of what the rest of the file says
+    assert.deepEqual(tables, [
+      '',
+      'auth',
+      'auth.email',
+      'auth.external.github',
+      'auth.hook.before_user_created',
+      'auth.hook.custom_access_token',
+    ]);
+    assert.deepEqual(valuesOf('auth.email', 'enabled'), ['false']);
+    const github = 'auth.external.github';
+    assert.deepEqual(valuesOf(github, 'enabled'), ['true']);
+    assert.deepEqual(valuesOf(github, 'client_id'), ['"env(SUPABASE_AUTH_EXTERNAL_GITHUB_CLIENT_ID)"']);
+    assert.deepEqual(valuesOf(github, 'secret'), ['"env(SUPABASE_AUTH_EXTERNAL_GITHUB_SECRET)"']);
+    for (const hook of ['before_user_created', 'custom_access_token']) {
+      assert.deepEqual(valuesOf(`auth.hook.${hook}`, 'enabled'), ['true']);
+      assert.deepEqual(valuesOf(`auth.hook.${hook}`, 'uri'), [`"pg-functions://postgres/public/${hook}_hook"`]);
+    }
   });
 
   it('points the hooks at functions that exist in the migrations', () => {
@@ -346,22 +372,22 @@ describe('config.toml', () => {
   });
 
   it('returns to the callback of moilolon.com and nowhere else', () => {
-    assert.match(declared, /site_url = "https:\/\/moilolon\.com"/);
-    const urls = auth?.match(/additional_redirect_urls = \[([^\]]*)\]/);
+    assert.deepEqual(valuesOf('auth', 'site_url'), ['"https://moilolon.com"']);
+    const urls = valuesOf('auth', 'additional_redirect_urls');
     // Whole lines, so that an address in single quotes, or two in one line, are seen too
     assert.deepEqual(
-      urls?.[1].trim().split(/\s*\n\s*/),
-      ['"https://moilolon.com/auth/callback",'],
+      urls.map((list) => list.slice(1, -1).trim().split(/\s*\n\s*/)),
+      [['"https://moilolon.com/auth/callback",']],
     );
   });
 
   it('allows no anonymous sign-ins and no manual linking', () => {
-    assert.match(declared, /enable_anonymous_sign_ins = false/);
-    assert.match(declared, /enable_manual_linking = false/);
+    assert.deepEqual(valuesOf('auth', 'enable_anonymous_sign_ins'), ['false']);
+    assert.deepEqual(valuesOf('auth', 'enable_manual_linking'), ['false']);
   });
 
   it('makes an access token last ten minutes', () => {
-    assert.deepEqual(auth?.match(/^[ \t]*jwt_expiry\b.*$/gm), ['jwt_expiry = 600']);
+    assert.deepEqual(valuesOf('auth', 'jwt_expiry'), ['600']);
   });
 });
 

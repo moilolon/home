@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { registerHooks } from 'node:module';
-import { after, before, beforeEach, describe, it } from 'node:test';
+import { after, before, beforeEach, describe, it, type TestContext } from 'node:test';
 import { NextRequest } from 'next/server.js';
 
-process.env.SUPABASE_URL = 'https://fake.supabase.co';
+const PROJECT_URL = 'https://fake.supabase.co';
+process.env.SUPABASE_URL = PROJECT_URL;
 process.env.SUPABASE_PUBLISHABLE_KEY = 'filler';
 delete process.env.AUTH_COOKIE_DOMAIN;
 delete process.env.AUTH_ALLOWED_HOSTS;
@@ -138,6 +139,13 @@ after(() => {
   globalThis.fetch = realFetch;
 });
 
+// Both clocks stand still until the test ends, so a stall of the machine is no time.
+function stopClocks(t: TestContext) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+}
+
 const MARK = /^[0-9a-f]{32}$/;
 const key = project.privateKey;
 
@@ -159,7 +167,9 @@ describe('the mark of the session', () => {
     assert.equal(renewals, 1);
   });
 
-  it('is written again after a renewal, by proxy.ts or here, and otherwise not', async () => {
+  it('is written again after a renewal, by proxy.ts or here, and otherwise not', async (t) => {
+    // A token counts as just issued for 30 s
+    stopClocks(t);
     const { session, mark } = await signIn(sessionOf(key));
     const marker = `moilolon-session=${mark}`;
     assert.deepEqual((await ask(`${sessionCookie(session)}; ${marker}`)).written, []);
@@ -447,10 +457,8 @@ describe('GET /api/session', () => {
   ];
   for (const [name, refusal] of refused) {
     it(`answers 503 without asking again when the renewal is refused to proxy.ts ${name}`, async (t) => {
-      // What is told serves for 10 s: the clocks stand still, so a stall of the machine is no time
-      t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
-      const now = performance.now();
-      t.mock.method(performance, 'now', () => now);
+      // What is told serves for 10 s
+      stopClocks(t);
       let renewals = 0;
       // Asked again, Supabase would say that the session is over, and the route that there is nobody
       failing.token = () => {
@@ -469,10 +477,16 @@ describe('GET /api/session', () => {
     });
   }
 
-  // The last one: supabase-js keeps these keys in memory, and no later case could read others.
-  it('answers 503 and changes no cookie when the keys are not a list', async () => {
+  // supabase-js keeps these keys in memory, and could read no others of their project after them: this
+  // case has a project of its own.
+  it('answers 503 and changes no cookie when the keys are not a list', async (t) => {
+    process.env.SUPABASE_URL = 'https://nolist.supabase.co';
+    t.after(() => {
+      process.env.SUPABASE_URL = PROJECT_URL;
+    });
     failing = { keys: () => Response.json({ keys: {} }) };
-    isUnknown(await ask(good()));
+    const cookies = good().replace('sb-fake-', 'sb-nolist-');
+    isUnknown(await ask(cookies), ['sb-nolist-auth-token', /^base64-/]);
     assert.equal(asked, 1);
   });
 });
