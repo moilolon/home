@@ -208,10 +208,10 @@ A role reads nothing by itself. A table it may read needs a policy with the role
 
 **Remove a role.** Not done yet, and it needs a change to the tests besides its migration
 (`DELETE FROM public.roles WHERE name = '<role>';`, once nobody has it and no policy names it) and the
-line of `verify.sql`. In `supabase.test.ts`, `rolesOf` only adds up the `INSERT`s: it has to take out
-the names of each such `DELETE`, in the order of the migrations, or the test goes on asking
-`verify.sql` for the role. And `name in their policies only roles that exist` reads every policy ever
-written: it has to leave out those a later migration drops or replaces.
+line of `verify.sql`. `rolesOf`, in `supabase/roles-of.ts`, only adds up the `INSERT`s: it has to take
+out the names of each such `DELETE`, in the order of the migrations, or `supabase.test.ts` goes on
+asking `verify.sql` for the role. And its test `name in their policies only roles that exist` reads
+every policy ever written: it has to leave out those a later migration drops or replaces.
 
 **Add a person.** A command and not a migration: this repository is public, and the GitHub account
 of another person would stay in its history. The coordinator or the owner runs it, once the owner
