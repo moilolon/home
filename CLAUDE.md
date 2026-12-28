@@ -141,6 +141,11 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   until they sign out, which the account button does not offer them (`nav.js` draws a 503 as
   nobody), or until their user is deleted in Supabase Auth (*Remove them*,
   `.claude/rules/supabase.md`).
+- A renewal that Supabase refuses to `src/proxy.ts` without saying that the session is over is not
+  asked for again by `/api/session` in the same request: the package tells it in a request header
+  (`x-moilolon-auth-refused`), which serves for 10 s and is never in an answer. So when Supabase would
+  say by then that the session is over, or renew it, the visitor of an expired token gets a 503 all
+  the same, and the next request asks again.
 - The back link of `/login` names the site `next` belongs to and goes to its root (not the page,
   which may be private); `src/lib/sites.ts` reads the names from `SITES` in `public/nav.js`, so
   its entries keep their one-line form.
