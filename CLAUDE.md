@@ -129,8 +129,9 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   Supabase). `bad_jwt` counts although the refresh token may still be good (a revoked signing key,
   or a token that expires while its renewal gets a 429): then the visitor looks signed out until
   they sign in again, but a forged cookie does not keep the marker for ever. One limit is the
-  package's: when `…-signed-out` names a session that is still good and Supabase does not say so (a
-  5xx), it gives no session, and home says nobody.
+  package's: when `…-signed-out` names the session it reads and Supabase does not say whether that
+  one, or the next one of the same person, is good (a 429, a 5xx, a refusal), it gives no session,
+  and home says nobody. With no answer in time it is a 503.
 - Anything else (no answer, a 429, a 5xx, a refused publishable key, signing keys that cannot be
   read, a renewal that the hook or a ban refuses) is a 503, and the sites keep what they knew. home
   changes no cookie in it, but it may carry the session the package renewed before the failure: the
