@@ -3,7 +3,7 @@
 --
 -- It writes nothing, not even a row it would undo: it runs in one READ ONLY transaction, where
 -- Postgres refuses any write, and that ends in ROLLBACK. It only reads, calls the two hooks (which
--- only read) and changes its role and settings until the transaction ends.
+-- only read) and session_is_open (which only reads too), and changes its role and settings until the transaction ends.
 --
 -- The cases that need a row use what the database already has, found when it runs. Nothing of it
 -- is printed: an answer is described in words, an error of a hook or a policy by its code, and a
@@ -55,6 +55,10 @@ DECLARE
   messages BIGINT;
   messages_after BIGINT;
   visible BIGINT;
+  -- A session there is, and whose. Never printed either
+  session_id UUID;
+  session_user_id UUID;
+  session_claims JSONB;
 
   answer JSONB;
   no_hooks TEXT;
@@ -149,9 +153,9 @@ BEGIN
              regexp_replace(pg_get_expr(p.polqual, p.polrelid), '::text|[\s()]', '', 'g'),
              coalesce(pg_get_expr(p.polwithcheck, p.polrelid), 'none')), '; ' ORDER BY p.polname)
          FROM pg_policy p WHERE p.polrelid = to_regclass('public.allowed_users'))),
-      ('004', 'contact_messages_owner_select is the only policy of contact_messages',
+      ('004, 006', 'contact_messages_owner_select is the only policy of contact_messages, and asks for the session',
         'contact_messages_owner_select: permissive r to authenticated '
-        'using SELECTauth.jwt->>''user_role''=''owner'' check none',
+        'using SELECTauth.jwt->>''user_role''=''owner''ANDSELECTprivate.session_is_openASsession_is_open check none',
         (SELECT string_agg(format('%s: %s %s to %s using %s check %s', p.polname,
              CASE WHEN p.polpermissive THEN 'permissive' ELSE 'restrictive' END, p.polcmd,
              (SELECT string_agg(CASE WHEN r = 0 THEN 'public' ELSE pg_get_userbyid(r)::TEXT END, ',') FROM unnest(p.polroles) r),
@@ -177,7 +181,17 @@ BEGIN
              CASE WHEN p.prosecdef THEN 'definer' ELSE 'invoker' END,
              coalesce(array_to_string(p.proconfig, ' '), 'no settings')), '; ')
          FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
-         WHERE p.pronamespace = to_regnamespace('public') AND p.proname = 'custom_access_token_hook'))
+         WHERE p.pronamespace = to_regnamespace('public') AND p.proname = 'custom_access_token_hook')),
+      -- This one is SECURITY DEFINER: it reads auth.sessions, which who calls it cannot
+      ('006', 'session_is_open is the function the migration defines',
+        '() returns boolean, sql, stable, definer, search_path=""',
+        (SELECT string_agg(format('(%s) returns %s, %s, %s, %s, %s', pg_get_function_arguments(p.oid),
+             pg_get_function_result(p.oid), l.lanname,
+             CASE p.provolatile WHEN 'v' THEN 'volatile' WHEN 's' THEN 'stable' ELSE 'immutable' END,
+             CASE WHEN p.prosecdef THEN 'definer' ELSE 'invoker' END,
+             coalesce(array_to_string(p.proconfig, ' '), 'no settings')), '; ')
+         FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
+         WHERE p.pronamespace = to_regnamespace('private') AND p.proname = 'session_is_open'))
     ) AS c(source, name, expected, found)
   LOOP
     IF chk.found IS DISTINCT FROM chk.expected THEN
@@ -272,6 +286,21 @@ BEGIN
          WHERE p.pronamespace = to_regnamespace('public')
            AND p.proname IN ('before_user_created_hook', 'custom_access_token_hook')
            AND x.grantee <> p.proowner AND x.grantee <> 'service_role'::regrole)),
+      ('006', 'session_is_open is executed by authenticated and by nobody else', 'authenticated',
+        (SELECT string_agg(DISTINCT CASE WHEN x.grantee = 0 THEN 'public' ELSE pg_get_userbyid(x.grantee)::TEXT END, ', ')
+         FROM pg_proc p, aclexplode(p.proacl) x
+         WHERE p.pronamespace = to_regnamespace('private') AND p.proname = 'session_is_open'
+           AND x.grantee <> p.proowner AND x.grantee <> 'service_role'::regrole)),
+      -- Without RLS, or every session would look ended
+      ('006', 'the owner of session_is_open reads auth.sessions whole', 'true',
+        (SELECT (has_table_privilege(o.oid, 'auth.sessions', 'SELECT') AND (o.rolsuper OR o.rolbypassrls
+             OR NOT c.relrowsecurity OR (c.relowner = o.oid AND NOT c.relforcerowsecurity)))::TEXT
+         FROM pg_proc p JOIN pg_roles o ON o.oid = p.proowner, pg_class c
+         WHERE p.pronamespace = to_regnamespace('private') AND p.proname = 'session_is_open'
+           AND c.oid = to_regclass('auth.sessions'))),
+      ('006', 'the public roles hold nothing on the schema private', 'none',
+        (SELECT coalesce(string_agg(r, ', '), 'none') FROM unnest(ARRAY['public', 'anon', 'authenticated']) r
+         WHERE has_schema_privilege(r, 'private', 'USAGE, CREATE'))),
       -- Not those of an extension, nor those of a trigger, which nobody can call
       ('rule', 'anon and authenticated may execute no function of public', 'none',
         (SELECT coalesce(string_agg(p.proname, ', ' ORDER BY p.proname), 'none') FROM pg_proc p
@@ -311,18 +340,21 @@ BEGIN
   report := report || format('info service_role may execute: %s', coalesce((
     SELECT string_agg(f, ', ') FROM unnest(ARRAY['before_user_created_hook', 'custom_access_token_hook']) f
     WHERE has_function_privilege('service_role', format('public.%I(jsonb)', f), 'EXECUTE')), 'neither hook'));
+  report := report || format('info service_role may execute session_is_open: %s',
+    CASE WHEN has_function_privilege('service_role', 'private.session_is_open()', 'EXECUTE') THEN 'yes' ELSE 'no' END);
 
-  -- 3. The code of the hooks is that of the migration. This goes before any call of them: another
+  -- 3. The code of the functions is that of the migrations. This goes before any call of them: another
   -- code could write the event it is given, which has a real id, in its error. The cases skipped
   -- below rest on this too.
   FOR chk IN
-    SELECT e.source, e.hook || ' has the code of the migration' AS name, e.expected,
+    SELECT e.source, e.function || ' has the code of the migration' AS name, e.expected,
       (SELECT encode(sha256(convert_to(replace(p.prosrc, E'\r', ''), 'UTF8')), 'hex') FROM pg_proc p
-       WHERE p.pronamespace = to_regnamespace('public') AND p.proname = e.hook) AS found
+       WHERE p.pronamespace = to_regnamespace(e.schema) AND p.proname = e.function) AS found
     FROM (VALUES
-      ('003', 'before_user_created_hook', '0d3cca7a97f80d2f3a5bd157280ec51dad557f6febbb1f2d661172f93be8b21b'),
-      ('003', 'custom_access_token_hook', '8d806aec88e8504a61e4d7f4477a823618c34893cf46cf6da6b5a1794e39ab90')
-    ) AS e(source, hook, expected)
+      ('003', 'public', 'before_user_created_hook', '0d3cca7a97f80d2f3a5bd157280ec51dad557f6febbb1f2d661172f93be8b21b'),
+      ('003', 'public', 'custom_access_token_hook', '8d806aec88e8504a61e4d7f4477a823618c34893cf46cf6da6b5a1794e39ab90'),
+      ('006', 'private', 'session_is_open', '5259c56e6efea7ef0f48710ca2bb2fa7434c8e5d26dfa8f546edfe9475bdeebe')
+    ) AS e(source, schema, function, expected)
   LOOP
     IF chk.found IS DISTINCT FROM chk.expected THEN
       RAISE EXCEPTION 'FAILED [%] %: expected sha256 <%>, found <%>', chk.source, chk.name, chk.expected, chk.found;
@@ -495,6 +527,11 @@ BEGIN
   -- Who reads the messages, with the claims PostgREST would set for each request, against what this
   -- role counts. With no message, reading all and reading none are the same: only anon is proved.
   PERFORM set_config('request.jwt.claim', '', true);
+  FOR chk IN SELECT s.id, s.user_id FROM auth.sessions s ORDER BY s.created_at DESC NULLS LAST LIMIT 1 LOOP
+    session_id := chk.id;
+    session_user_id := chk.user_id;
+  END LOOP;
+  session_claims := jsonb_build_object('session_id', session_id, 'sub', session_user_id);
 
   -- First, what the policy reads from each token. It needs no message.
   seen := NULL;
@@ -530,18 +567,59 @@ BEGIN
     report := report || 'ok [004] auth.jwt() takes user_role from the token and from nowhere else'::TEXT;
   END IF;
 
+  -- What session_is_open says of each token. It needs no message. This role calls it, as authenticated
+  -- cannot by its name; it runs as its owner all the same.
   FOR chk IN
     SELECT * FROM (VALUES
-      ('004', 'a token with user_role owner reads every message', 'authenticated', '{"user_role": "owner"}', 'all'),
-      ('004', 'a token with another user_role reads no message', 'authenticated', '{"user_role": "not owner"}', 'none'),
-      ('004', 'a token with no user_role reads no message', 'authenticated', '{"role": "authenticated"}', 'none'),
-      ('004', 'a user_role inside user_metadata reads no message', 'authenticated', '{"user_metadata": {"user_role": "owner"}}', 'none'),
-      ('004', 'authenticated with no token reads no message', 'authenticated', '', 'none'),
-      ('001', 'anon is denied contact_messages, whatever the token says', 'anon', '{"user_role": "owner"}', 'denied')
-    ) AS c(source, name, role, claims, expected)
+      ('is true for a session there is', 'open', true, session_claims),
+      ('is false for the session of another person', 'not open', true,
+        session_claims || jsonb_build_object('sub', gen_random_uuid())),
+      ('is false for a session there is not', 'not open', true,
+        session_claims || jsonb_build_object('session_id', gen_random_uuid())),
+      ('is false for a token with no session_id', 'not open', true, session_claims - 'session_id'),
+      ('is false with no token', 'not open', false, NULL)
+    ) AS c(name, expected, needs_session, claims)
+  LOOP
+    IF chk.needs_session AND session_id IS NULL THEN
+      report := report || format('skipped [006] session_is_open %s: there is no session', chk.name);
+      CONTINUE;
+    END IF;
+    PERFORM set_config('request.jwt.claims', coalesce(chk.claims::TEXT, ''), true);
+    BEGIN
+      seen := CASE WHEN private.session_is_open() THEN 'open' ELSE 'not open' END;
+    EXCEPTION WHEN OTHERS OR ASSERT_FAILURE OR QUERY_CANCELED THEN
+      seen := 'error ' || SQLSTATE;
+    END;
+    IF seen IS DISTINCT FROM chk.expected THEN
+      RAISE EXCEPTION 'FAILED [006] session_is_open %: expected <%>, found <%>', chk.name, chk.expected, seen;
+    END IF;
+    report := report || format('ok [006] session_is_open %s', chk.name);
+  END LOOP;
+
+  -- The tokens that must read nothing carry a session there is, so that what stops each one is what
+  -- its name says.
+  FOR chk IN
+    SELECT * FROM (VALUES
+      ('004, 006', 'a token with user_role owner and a session there is reads every message', 'authenticated', 'all', true,
+        session_claims || '{"user_role": "owner"}'),
+      ('006', 'a token with user_role owner whose session has ended reads no message', 'authenticated', 'none', true,
+        session_claims || jsonb_build_object('user_role', 'owner', 'session_id', gen_random_uuid())),
+      ('006', 'a token with user_role owner and no session_id reads no message', 'authenticated', 'none', true,
+        session_claims - 'session_id' || '{"user_role": "owner"}'),
+      ('004', 'a token with another user_role reads no message', 'authenticated', 'none', true,
+        session_claims || '{"user_role": "not owner"}'),
+      ('004', 'a token with no user_role reads no message', 'authenticated', 'none', true,
+        session_claims || '{"role": "authenticated"}'),
+      ('004', 'a user_role inside user_metadata reads no message', 'authenticated', 'none', true,
+        session_claims || '{"user_metadata": {"user_role": "owner"}}'),
+      ('004', 'authenticated with no token reads no message', 'authenticated', 'none', false, NULL),
+      ('001', 'anon is denied contact_messages, whatever the token says', 'anon', 'denied', false,
+        session_claims || '{"user_role": "owner"}')
+    ) AS c(source, name, role, expected, needs_session, claims)
   LOOP
     seen := CASE
       WHEN chk.expected = 'denied' THEN NULL
+      WHEN chk.needs_session AND session_id IS NULL THEN 'there is no session'
       WHEN messages IS NULL THEN format('RLS applies to %s, which cannot count the messages', me)
       WHEN messages = 0 THEN 'there is no message' END;
     IF seen IS NULL THEN
@@ -555,7 +633,7 @@ BEGIN
       report := report || format('skipped [%s] %s: %s', chk.source, chk.name, seen);
       CONTINUE;
     END IF;
-    PERFORM set_config('request.jwt.claims', chk.claims, true);
+    PERFORM set_config('request.jwt.claims', coalesce(chk.claims::TEXT, ''), true);
     BEGIN
       visible := (SELECT count(*) FROM public.contact_messages);
     EXCEPTION

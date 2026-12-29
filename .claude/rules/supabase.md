@@ -20,6 +20,12 @@ each site (portfolio's server client).
   from `allowed_users.role` refuses any other, and does not let one that somebody has be deleted.
   RLS is on, with no policy and no grant. It does not say what a role may read: the policy of each
   table does, with the role written in it.
+- `private.session_is_open()`: whether the session of the request's token still exists, that is,
+  whether its `session_id` is the id of a row of `auth.sessions` of the same person (`sub`). Every
+  policy for a signed-in person asks for it. It is `SECURITY DEFINER`, because `authenticated` cannot
+  read `auth.sessions`; it takes no argument and gives only a yes or no. The schema `private` is not
+  exposed by the Data API and must never be: the public roles have no `USAGE` on it, and a policy
+  needs only the `EXECUTE` that `authenticated` has.
 - `public.before_user_created_hook(event jsonb)`: the `before_user_created` auth hook. It
   rejects a sign-up that is not GitHub or whose GitHub id (`user_metadata.provider_id`; at that
   point `identities` is empty) is not in `allowed_users`.
@@ -27,7 +33,7 @@ each site (portfolio's server client).
   GitHub id up in `auth.identities`, puts the role in the token as the claim `user_role` and
   fails, so no session is opened or refreshed, if the user is no longer in `allowed_users` or
   does not have exactly one GitHub identity.
-- Both functions have a fixed `search_path`, `EXECUTE` revoked from `anon`, `authenticated` and
+- Both hooks have a fixed `search_path`, `EXECUTE` revoked from `anon`, `authenticated` and
   `public`, and `EXECUTE` granted to `supabase_auth_admin`. `service_role` is not touched by the
   migration (the project's default privileges may leave it `EXECUTE`; `verify.sql` reports it).
   `anon` and `authenticated` cannot call them through `/rest/v1/rpc`.
@@ -36,8 +42,12 @@ each site (portfolio's server client).
 
 - `anon`: nothing, anywhere.
 - `authenticated`: `SELECT` on `contact_messages`, only when the token carries
-  `user_role` = `owner` (policy on `auth.jwt() ->> 'user_role'`). No insert, update or delete,
-  and nothing on `allowed_users` or `roles`. Any other role signs in and reads no message.
+  `user_role` = `owner` (policy on `auth.jwt() ->> 'user_role'`) and its session still exists
+  (`private.session_is_open()`): after a sign-out, or once the session is deleted, a token that has
+  not run out reads no message, and neither does one with no `session_id`. What it gets is no row,
+  and not an error. A session past a time limit whose row is still there counts as open;
+  `config.toml` sets no such limit. No insert, update or delete, and nothing on `allowed_users` or `roles`.
+  Any other role signs in and reads no message.
 - `supabase_auth_admin`: `SELECT` on `allowed_users` and `EXECUTE` on the two hooks.
 - `service_role`: server side only, with the `sb_secret_...` key (the legacy JWT `anon` /
   `service_role` keys are deprecated, do not use them). It bypasses RLS, but that is not a table
@@ -53,6 +63,8 @@ each site (portfolio's server client).
   too: Supabase does not grant Data API access to new tables in `public`, so without them
   supabase-js gets "permission denied" (also after `supabase db reset` or on a new project).
   Grant the public roles only what a site needs.
+- Every policy for a signed-in person ends in `AND (SELECT private.session_is_open())`, as in 006.
+  `supabase/supabase.test.ts` fails without it, and lists those policies by name.
 - Every function that must not be called from outside (an auth hook, anything `SECURITY
   DEFINER`) fixes its `search_path`, and revokes `EXECUTE` from `anon`, `authenticated` and
   `public` in the same migration. `supabase/supabase.test.ts` checks it, and that 001 to 005
@@ -128,13 +140,15 @@ nothing else is merged: `main` would not have a file the history names, and the 
       of the migrations and no other; that the code of both hooks is that of the migration; that the
       sign-up function takes a listed GitHub id and refuses the rest; that the token function gives
       a listed user their role and refuses the rest; and that only a token with `user_role` =
-      `owner` reads `contact_messages`.
+      `owner`, and a session that still exists, reads `contact_messages`; and that the code of
+      `session_is_open` is that of the migration and only `authenticated` may execute it.
     - The cases that need a row use what the database has, and never print it. A failure does not
       show the definition it found either, which could hold a value: read it with a query.
     - It does not fail because of a person with another role: an `info` line says how many people
       have each role, for the owner to compare.
-    - With no message, no user with a GitHub identity or none with two, those cases are skipped: the
-      code of the hooks and the expression of the policy are still compared with the migrations.
+    - With no message, no session, no user with a GitHub identity or none with two, those cases are
+      skipped, and a session that ends while it runs may fail one: run it again then. The
+      code of the functions and the expression of the policy are still compared with the migrations.
     - It does not see the settings of Auth (that the hooks are enabled, the providers):
       `supabase config diff` does.
     - A new migration adds its checks to it in the same pull request:
@@ -157,11 +171,12 @@ they would show; they say so before anything runs, and see what it does not.
    ```sql
    SELECT p.prosrc FROM pg_proc p WHERE p.oid = 'auth.jwt()'::regprocedure;
    ```
-3. Which cases can be proved. Expected: both true; the count of a pass depends on it. Anybody on
-   the list who has signed in will do.
+3. Which cases can be proved. Expected: the three true; the count of a pass depends on it. Anybody
+   on the list who has signed in will do, and a session of anybody.
    ```sql
    SELECT EXISTS (SELECT 1 FROM public.contact_messages) AS has_messages,
-   EXISTS (SELECT 1 FROM auth.identities i JOIN public.allowed_users u ON u.github_id::text = i.provider_id WHERE i.provider = 'github') AS somebody_has_signed_in;
+   EXISTS (SELECT 1 FROM auth.identities i JOIN public.allowed_users u ON u.github_id::text = i.provider_id WHERE i.provider = 'github') AS somebody_has_signed_in,
+   EXISTS (SELECT 1 FROM auth.sessions) AS has_sessions;
    ```
 4. The roles. Expected: `anon` and `authenticated` false in both columns; `postgres` not a
    superuser, and `rolbypassrls` true.
@@ -191,15 +206,17 @@ they would show; they say so before anything runs, and see what it does not.
 All of this, and not only that there is no error:
 
 - Lines came back, and none starts with `FAILED`. An empty result is not a pass.
-- The last line is `info 58 checks passed, 6 skipped` when check 3 gave true twice. The other right
-  results are partial, with the policy or the token hook compared by its text only: with messages
-  and nobody signed in, 56 and 8; with somebody signed in and no message, 53 and 11; with
-  neither, 51 and 13. A role or a person more changes none of them. Any other count is not a pass;
+- The last line is `info 70 checks passed, 6 skipped` when check 3 gave true three times. The other
+  right results are partial, with the policy, the token hook or `session_is_open` compared by its
+  text only: with a session and no message, 63 and 13; with messages and no session, 60 and 16, or
+  58 and 18 if nobody has signed in either; with neither message nor session, 59 and 17, or 57 and
+  19. A role or a person more changes none of them. Any other count is not a pass;
   one check more and one skipped less, with no `skipped` line for "a user who is not listed", is
   somebody whose row was removed and whose user is still in Supabase Auth.
 - The six skipped of the first are: a new message is pending with no attempts, and the token hook
   with a user who is not listed, two GitHub identities, another provider, an id that is not a
   number and an id too long.
+- `info service_role may execute session_is_open: no`.
 - `info the hooks run as supabase_auth_admin`, or `as postgres`; no other role.
 - `info people in allowed_users by role`: the people the owner knows of, `owner 1` among them.
 - `info triggers on contact_messages, allowed_users and roles: none`, and the comments, `yes`.
@@ -218,7 +235,8 @@ A migration that adds or removes a check changes these counts here too.
 4. It is applied and verified as above, and only then merged.
 
 A role reads nothing by itself. A table it may read needs a policy with the role written in it,
-`= '<role>'` or `IN ('owner', '<role>')` as in 004, and its `GRANT`, in the migration of that table.
+`= '<role>'` or `IN ('owner', '<role>')`, and then `AND (SELECT private.session_is_open())`, as in
+006, and its `GRANT`, in the migration of that table.
 
 **Remove a role.** Not done yet, and it needs a change to the tests besides its migration
 (`DELETE FROM public.roles WHERE name = '<role>';`, once nobody has it and no policy names it) and the
@@ -245,12 +263,14 @@ the messages, and only `verify.sql` says so.
 - **Remove them:** two steps, a `DELETE` of their row and then their user in Supabase Auth
   (*Authentication*, *Users*). With the first alone they get no new token, but the one they have
   lasts until it expires (`jwt_expiry` in `config.toml`) and their session cookie stays in their
-  browser. The second has not been tried on the project yet.
+  browser. The second takes their sessions with it, so from then on that token reads no row. It has
+  not been tried on the project yet.
 - **End their sessions everywhere** (a lost device): nothing in the sites does it, as "Sign out" is
   of one browser alone. It is a `DELETE` of their rows in `auth.sessions`, by `user_id` (the one of
   their GitHub id in `auth.identities`), which takes their refresh tokens with it. No device can
-  renew its session then, but the token each one has lasts until it expires (`jwt_expiry` in
-  `config.toml`). They can sign in again with GitHub. It has not been tried on the project yet.
+  renew its session then, and the token each one has reads no row, though a site that only verifies
+  it sees them signed in until it expires (`jwt_expiry` in `config.toml`). They can sign in again with
+  GitHub. It has not been tried on the project yet.
 
 ## Undoing 005
 
@@ -270,7 +290,8 @@ END $undo$;
 3. Revert its pull request. Until then the next `db push`, or the next merge to `main` (Supabase's
    GitHub app, *Applying*), applies it again: nothing else is merged before the revert. The
    `verify.sql` of before it (`git show ac6f87b:supabase/verify.sql`) must pass, with its own counts:
-   54 and 6. It expects nobody but the owner, so it fails while another person is on the list.
+   54 and 6. It expects nobody but the owner, so it fails while another person is on the list; and it
+   does not know 006, so it fails too while that one is applied.
 
 Nobody runs a command that writes to the project outside these procedures. The one thing that may
 write to it by itself is Supabase's GitHub app, on a push to `main` (*Applying*).
