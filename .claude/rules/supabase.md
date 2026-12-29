@@ -68,7 +68,8 @@ each site (portfolio's server client).
 
 - `supabase/config.toml` declares only what this repo manages: the CLI pushes only the
   properties written in it, and the rest of the project stays as it is. Do not paste in the
-  whole file `supabase config pull` writes.
+  whole file `supabase config pull` writes. Each setting is one `key = value` with nothing after
+  it, and a new table needs its line in `supabase/supabase.test.ts`, which fails on any other form.
 - A setting the file names is sent whole. `additional_redirect_urls` has the callback alone: an
   address that an integration or the dashboard of Supabase adds to the project is removed by the
   next push, and `config diff` shows it as an `update` of `auth.additional_redirect_urls`. That is

@@ -301,17 +301,18 @@ describe('config.toml', () => {
     if (table) tables.push(table);
     else settings.push({ table: tables.at(-1)!, key, value });
   }
-  const unread = declared.replace(LINE, '').trim();
-  // The values of a setting in its own table: the CLI does not read it in another one
-  const valuesOf = (table: string, key: string) => {
-    assert.equal(unread, '', 'a line that this test cannot read');
-    return settings.filter((setting) => setting.table === table && setting.key === key)
-      .map(({ value }) => value);
+  const unread = declared.replace(LINE, '').split('\n').filter((line) => line.trim());
+  const readSettings = () => {
+    assert.deepEqual(unread, [], `config.toml has a line in another form than [table] or key = value (no indent, nothing after the value): write it so, or widen LINE: ${JSON.stringify(unread)}`);
+    return settings;
   };
+  // The values of a setting in its own table: the CLI does not read it in another one
+  const valuesOf = (table: string, key: string) => readSettings()
+    .filter((setting) => setting.table === table && setting.key === key)
+    .map(({ value }) => value);
 
   it('holds no literal secret: every secret is read from the environment', () => {
-    assert.equal(unread, '', 'a line that this test cannot read');
-    const secrets = settings.filter(({ key }) => /secret|client_id|password|token|key/i.test(key));
+    const secrets = readSettings().filter(({ key }) => /secret|client_id|password|token|key/i.test(key));
     assert.ok(secrets.length >= 2);
     for (const { key, value } of secrets) {
       assert.match(value, /^"env\(SUPABASE_[A-Z0-9_]+\)"$/, `${key} must be env(...)`);
@@ -320,7 +321,7 @@ describe('config.toml', () => {
 
   it('declares GitHub as the only provider and both hooks on public functions', () => {
     // No other table: one may open another way in, and a [remotes.<name>] of the project takes the
-    // place of what the rest of the file says
+    // place of what the rest of the file says. The first, with no name, is what comes before any table
     assert.deepEqual(tables, [
       '',
       'auth',
@@ -328,7 +329,7 @@ describe('config.toml', () => {
       'auth.external.github',
       'auth.hook.before_user_created',
       'auth.hook.custom_access_token',
-    ]);
+    ], `a new table of config.toml needs its line here, once it is sure that it opens no other way to sign in. It has: ${tables.slice(1).join(', ')}`);
     assert.deepEqual(valuesOf('auth.email', 'enabled'), ['false']);
     const github = 'auth.external.github';
     assert.deepEqual(valuesOf(github, 'enabled'), ['true']);

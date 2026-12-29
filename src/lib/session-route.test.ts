@@ -131,7 +131,8 @@ before(() => {
     return failing.keys ? failing.keys() : Response.json({ keys: [jwk] });
   }) as typeof fetch;
 });
-beforeEach(() => {
+beforeEach((t) => {
+  stopClocks(t as TestContext);
   failing = {};
   asked = 0;
 });
@@ -139,7 +140,9 @@ after(() => {
   globalThis.fetch = realFetch;
 });
 
-// Both clocks stand still until the test ends, so a stall of the machine is no time.
+// Both clocks stand still until the test ends, so a stall of the machine is no time. Three windows go
+// by them: the package gives Supabase 5 s to answer, what proxy.ts tells the route serves for 10 s, and
+// a token counts as just issued for 30 s.
 function stopClocks(t: TestContext) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   const now = performance.now();
@@ -167,9 +170,7 @@ describe('the mark of the session', () => {
     assert.equal(renewals, 1);
   });
 
-  it('is written again after a renewal, by proxy.ts or here, and otherwise not', async (t) => {
-    // A token counts as just issued for 30 s
-    stopClocks(t);
+  it('is written again after a renewal, by proxy.ts or here, and otherwise not', async () => {
     const { session, mark } = await signIn(sessionOf(key));
     const marker = `moilolon-session=${mark}`;
     assert.deepEqual((await ask(`${sessionCookie(session)}; ${marker}`)).written, []);
@@ -423,7 +424,9 @@ describe('GET /api/session', () => {
     });
   });
 
-  it('answers 503 without asking again when Supabase did not answer proxy.ts in time', async () => {
+  it('answers 503 without asking again when Supabase did not answer proxy.ts in time', async (t) => {
+    // The 10 ms below have to pass, so this case has the real clocks
+    t.mock.reset();
     const cookies = good();
     // The header is the package's own, so a change of its name fails here
     const forwarded = await updateSession(
@@ -456,9 +459,7 @@ describe('GET /api/session', () => {
     ['because of a ban', fails(400, 'user_banned')],
   ];
   for (const [name, refusal] of refused) {
-    it(`answers 503 without asking again when the renewal is refused to proxy.ts ${name}`, async (t) => {
-      // What is told serves for 10 s
-      stopClocks(t);
+    it(`answers 503 without asking again when the renewal is refused to proxy.ts ${name}`, async () => {
       let renewals = 0;
       // Asked again, Supabase would say that the session is over, and the route that there is nobody
       failing.token = () => {
