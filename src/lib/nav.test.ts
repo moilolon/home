@@ -606,6 +606,17 @@ describe('nav.js account button when home does not say who it is', () => {
     assert.equal(page.controls()[0].title, 'Account: <img src=x>');
   });
 
+  it('keeps who it is after the 10 seconds when home answered in time', async (t) => {
+    const real = setTimeout;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const loading = load({ cookie: signedIn, user: owner });
+    await new Promise((resolve) => real(resolve, 10));
+    t.mock.timers.tick(10);
+    const page = await loading;
+    t.mock.timers.tick(10_000);
+    assert.equal(page.controls()[0].title, 'Account: <img src=x>');
+  });
+
   it('keeps the focus in the button, and one listener of the page, when it changes', async () => {
     let session: () => Response = unavailable;
     const page = await load({ cookie: signedIn, session: () => session() });
@@ -691,6 +702,7 @@ describe('nav.js sign-out', () => {
     assert.notEqual(failure.textContent, '');
     page.send(button, 'click');
     page.send(button, 'click');
+    assert.equal(failure.textContent, '');
     page.speak('es');
     assert.equal(failure.textContent, '');
   });
