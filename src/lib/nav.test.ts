@@ -473,7 +473,9 @@ const menuOf = ({ find }: Awaited<ReturnType<typeof load>>) => {
   const [who, out, failure] = menu.children;
   return { menu, who, out, failure };
 };
-const down = () => { throw new TypeError('Failed to fetch'); };
+const down = () => {
+  throw new TypeError('Failed to fetch');
+};
 const unavailable = () => Response.json({ error: 'unavailable' }, { status: 503 });
 
 describe('nav.js account button when home does not say who it is', () => {
