@@ -2,7 +2,7 @@
 import type { Session } from '@moilolon/auth';
 import { NextResponse, type NextRequest } from 'next/server.js';
 import {
-  allowedOrigin,
+  allowReading,
   clearMarker,
   justIssued,
   randomMark,
@@ -39,13 +39,9 @@ export function sessionResponse(
   const unknown = session === UNKNOWN;
   const response = NextResponse.json(
     unknown ? { error: 'unavailable' } : { user: session ? userOf(session) : null },
-    { status: unknown ? 503 : 200, headers: { 'Cache-Control': 'no-store', 'Vary': 'Origin' } },
+    { status: unknown ? 503 : 200, headers: { 'Cache-Control': 'no-store' } },
   );
-  const origin = allowedOrigin(request.headers.get('origin'));
-  if (origin) {
-    response.headers.set('Access-Control-Allow-Origin', origin);
-    response.headers.set('Access-Control-Allow-Credentials', 'true');
-  }
+  allowReading(request, response);
   if (unknown) return response;
   if (session) {
     const mark = sessionMark(session.claims);

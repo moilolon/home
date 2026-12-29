@@ -443,6 +443,23 @@ describe('/logout', () => {
     assert.deepEqual(asked, []);
   });
 
+  it('lets a page of the sites, and no other, read how it went', async () => {
+    const ask = async (origin?: string) => {
+      const headers: Record<string, string> = origin ? { origin } : {};
+      const response = await logout.POST(
+        request('/logout', { method: 'POST', cookies: signedIn(), headers }),
+      );
+      return ['origin', 'credentials']
+        .map((name) => response.headers.get(`access-control-allow-${name}`));
+    };
+    for (const origin of ['https://moilolon.com', 'https://portfolio.moilolon.com']) {
+      assert.deepEqual(await ask(origin), [origin, 'true']);
+    }
+    for (const origin of [undefined, 'null', 'https://evil.com', 'https://other.moilolon.com']) {
+      assert.deepEqual(await ask(origin), [null, null], origin);
+    }
+  });
+
   it('does not send the visitor to a foreign next', async () => {
     const response = await logout.POST(
       request('/logout', { method: 'POST', form: { next: 'https://evil.com/' } }),

@@ -100,23 +100,39 @@ class Element {
   }
 }
 
-// Runs public/nav.js against a fake page of dashboard.
-async function load({ cookie = '', user = null, lang = 'en', bare = false, current = 'dashboard' }: {
+// What a browser gives for the redirect of a sign-out that went well, which it does not follow
+const signedOut = { type: 'opaqueredirect', ok: false, status: 0 } as Response;
+
+// Runs public/nav.js against a fake page of dashboard. `session` and `logout` are what home answers;
+// one that throws is a request that failed.
+async function load({
+  cookie = '',
+  user = null,
+  lang = 'en',
+  bare = false,
+  current = 'dashboard',
+  session = () => Response.json({ user }),
+  logout = () => signedOut,
+}: {
   cookie?: string;
+  session?: () => Response | Promise<Response>;
+  logout?: () => Response | Promise<Response>;
   user?: { name: string; avatar: string | null } | null;
   lang?: string;
   bare?: boolean;
   current?: string;
 } = {}) {
-  const requests: [string, unknown][] = [];
+  const requests: [string, RequestInit][] = [];
   const types: Record<string, new () => Element> = {};
   const body = new Element();
   const window = new Element();
   let changed = () => {};
   let observers = 0;
+  let reloads = 0;
 
   const page = Object.assign(new Element(), {
     cookie,
+    visibilityState: 'visible',
     documentElement: { lang, clientWidth: 320, clientHeight: 600 },
     createElement(tag: string) {
       const element = types[tag] ? new types[tag]() : new Element();
@@ -150,10 +166,12 @@ async function load({ cookie = '', user = null, lang = 'en', bare = false, curre
 
     observe() {}
   }
-  const location = new URL('https://dashboard.moilolon.com/groceries?x=1');
-  const fetch = async (url: string, options: unknown) => {
+  const location = Object.assign(new URL('https://dashboard.moilolon.com/groceries?x=1'), {
+    reload() { reloads += 1; },
+  });
+  const fetch = async (url: string, options: RequestInit) => {
     requests.push([url, options]);
-    return Response.json({ user });
+    return url.endsWith('/logout') ? logout() : session();
   };
   new Function(
     'HTMLElement',
@@ -196,6 +214,7 @@ async function load({ cookie = '', user = null, lang = 'en', bare = false, curre
     settle,
     controls,
     observers: () => observers,
+    reloads: () => reloads,
     find: (tag: string) => body.all().filter((element) => element.tag === tag),
     speak(next: string) {
       page.documentElement.lang = next;
@@ -249,7 +268,7 @@ describe('nav.js account button', () => {
     assert.deepEqual(page.controls().map((control) => control.tag), ['button', 'button']);
   });
 
-  it('shows the avatar and a menu with the name as text and a POST to sign out', async () => {
+  it('shows the avatar and a menu with the name as text and a button to sign out', async () => {
     const page = await load({ cookie: signedIn, user: owner });
     const [button] = page.controls();
     assert.equal(button.getAttribute('aria-expanded'), 'false');
@@ -259,11 +278,8 @@ describe('nav.js account button', () => {
     assert.equal(button.children[0].src, owner.avatar);
     const [name] = page.find('span');
     assert.equal(name.textContent, '<img src=x>');
-    const [form] = page.find('form');
-    assert.equal(form.method, 'post');
-    assert.equal(form.action, 'https://moilolon.com/logout');
-    const [next, out] = form.children;
-    assert.equal(next.value, 'https://dashboard.moilolon.com/groceries?x=1');
+    const [, out] = page.find('div').find((element) => element.className === 'menu')!.children;
+    assert.equal(out.tag, 'button');
     assert.equal(out.textContent, 'Sign out');
     page.speak('es');
     assert.equal(out.textContent, 'Salir');
@@ -397,13 +413,6 @@ describe('nav.js account button', () => {
     assert.equal(isOpen(), false);
   });
 
-  it('comes back to the address the page has when the menu is opened', async () => {
-    const { controls, find, send, location } = await load({ cookie: signedIn, user: owner });
-    location.href = 'https://dashboard.moilolon.com/recipes';
-    send(controls()[0], 'click');
-    assert.equal(find('input')[0].value, 'https://dashboard.moilolon.com/recipes');
-  });
-
   it('opens and closes the menu: click, Escape back to the button, click outside', async () => {
     const page = await load({ cookie: signedIn, user: owner });
     const [button] = page.controls();
@@ -452,6 +461,196 @@ describe('nav.js account button', () => {
   it('stays a link to sign in when the cookie is there and nobody is signed in', async () => {
     const page = await load({ cookie: signedIn });
     assert.equal(page.controls()[0].tag, 'a');
+    page.page.emit('visibilitychange');
+    await page.settle();
+    assert.equal(page.requests.length, 1, 'a good answer is not asked for again');
+  });
+});
+
+// The menu of the account: its first line, its button and what it says of a failed sign-out
+const menuOf = ({ find }: Awaited<ReturnType<typeof load>>) => {
+  const menu = find('div').find((element) => element.className === 'menu')!;
+  const [who, out, failure] = menu.children;
+  return { menu, who, out, failure };
+};
+const down = () => { throw new TypeError('Failed to fetch'); };
+const unavailable = () => Response.json({ error: 'unavailable' }, { status: 503 });
+
+describe('nav.js account button when home does not say who it is', () => {
+  it('says so and offers the sign-out, not the sign-in', async () => {
+    for (const session of [unavailable, down, () => new Response('<html>')]) {
+      const page = await load({ cookie: signedIn, session });
+      const [button, ...others] = page.controls();
+      assert.deepEqual(others, []);
+      assert.equal(button.tag, 'button');
+      assert.equal(button.children[0].tag, 'svg');
+      assert.deepEqual([page.find('img'), page.find('a').filter((link) => link.href === signIn)], [[], []]);
+      assert.equal(button.title, 'Account: Your session could not be checked');
+      assert.equal(button.getAttribute('aria-label'), button.title);
+      const { menu, who, out, failure } = menuOf(page);
+      assert.deepEqual(
+        [who, out, failure].map((element) => element.textContent),
+        ['Your session could not be checked', 'Sign out', ''],
+      );
+      page.send(button, 'click');
+      page.speak('es');
+      assert.equal(menu.hidden, false);
+      assert.equal(button.title, 'Cuenta: No se ha podido comprobar tu sesión');
+      assert.deepEqual(
+        [who.textContent, out.textContent],
+        ['No se ha podido comprobar tu sesión', 'Salir'],
+      );
+      assert.equal(page.requests.length, 1);
+    }
+  });
+
+  it('draws the sign-in icon only for nobody', async () => {
+    const shapes = (page: Awaited<ReturnType<typeof load>>) => (
+      page.controls()[0].children[0].children.map((shape) => shape.attributes)
+    );
+    const unknown = await load({ cookie: signedIn, session: unavailable });
+    assert.notDeepEqual(shapes(unknown), shapes(await load()));
+  });
+
+  it('signs out', async () => {
+    const page = await load({ cookie: signedIn, session: unavailable });
+    page.send(menuOf(page).out, 'click');
+    await page.settle();
+    assert.equal(page.requests.at(-1)![0], 'https://moilolon.com/logout');
+    assert.equal(page.reloads(), 1);
+  });
+
+  // Coming back to the page, to the network, or another button in the page
+  const again: [string, (page: Awaited<ReturnType<typeof load>>) => void][] = [
+    ['the page is seen again', ({ page }) => page.emit('visibilitychange')],
+    ['the network is back', ({ window }) => window.emit('online')],
+    ['a button comes into the page', ({ add }) => { add('moilolon-account'); }],
+  ];
+  for (const [when, ask] of again) {
+    it(`asks again when ${when}, and shows who it is or nobody`, async () => {
+      for (const user of [owner, null]) {
+        let session: () => Response = unavailable;
+        const page = await load({ cookie: signedIn, session: () => session() });
+        const [before] = page.controls();
+        page.send(before, 'click');
+        ask(page);
+        await page.settle();
+        assert.equal(page.requests.length, 2);
+        assert.equal(page.controls()[0], before, 'still unknown, nothing moves');
+        assert.equal(before.getAttribute('aria-expanded'), 'true');
+
+        session = () => Response.json({ user });
+        ask(page);
+        await page.settle();
+        assert.equal(page.requests.length, 3);
+        for (const control of page.controls()) {
+          assert.equal(control.title, user ? `Account: ${user.name}` : 'Sign in');
+          assert.equal(control.tag, user ? 'button' : 'a');
+        }
+        assert.equal(page.find('div').some((element) => element.className === 'menu'), !!user);
+
+        page.page.emit('visibilitychange');
+        page.window.emit('online');
+        await page.settle();
+        assert.equal(page.requests.length, 3, 'known, it is not asked again');
+      }
+    });
+  }
+
+  it('does not ask while the page is hidden, nor twice at once', async () => {
+    const page = await load({ cookie: signedIn, session: unavailable });
+    page.page.visibilityState = 'hidden';
+    page.page.emit('visibilitychange');
+    page.window.emit('online');
+    await page.settle();
+    assert.equal(page.requests.length, 1);
+    page.page.visibilityState = 'visible';
+    page.page.emit('visibilitychange');
+    page.window.emit('online');
+    await page.settle();
+    assert.equal(page.requests.length, 2);
+  });
+
+  it('is nobody once the cookie is gone, as after a sign-out in another tab', async () => {
+    const page = await load({ cookie: signedIn, session: unavailable });
+    page.page.cookie = '';
+    page.page.emit('visibilitychange');
+    await page.settle();
+    assert.equal(page.controls()[0].href, signIn);
+    assert.equal(page.requests.length, 1);
+  });
+
+  it('keeps the focus in the button, and one listener of the page, when it changes', async () => {
+    let session: () => Response = unavailable;
+    const page = await load({ cookie: signedIn, session: () => session() });
+    const [account] = page.find('moilolon-account');
+    const listening = () => page.page.listeners.click.length;
+    const before = listening();
+    Object.assign(account.shadowRoot!, { activeElement: page.controls()[0] });
+    session = () => Response.json({ user: owner });
+    page.page.emit('visibilitychange');
+    await page.settle();
+    const [button] = page.controls();
+    assert.ok(button.focused);
+    assert.equal(listening(), before);
+    page.send(button, 'click');
+    assert.equal(menuOf(page).menu.hidden, false);
+  });
+});
+
+describe('nav.js sign-out', () => {
+  it('asks home with a POST and credentials, once, and loads the page again', async () => {
+    const page = await load({ cookie: signedIn, user: owner });
+    const { out, failure } = menuOf(page);
+    page.send(out, 'click');
+    page.send(out, 'click');
+    await page.settle();
+    const [, ...asked] = page.requests;
+    assert.equal(asked.length, 1);
+    const [url, { signal, ...options }] = asked[0];
+    assert.equal(url, 'https://moilolon.com/logout');
+    assert.deepEqual(options, { method: 'POST', credentials: 'include', redirect: 'manual' });
+    assert.ok(signal instanceof AbortSignal);
+    assert.equal(page.reloads(), 1);
+    assert.equal(failure.textContent, '');
+  });
+
+  it('says in its menu that it failed, and can be tried again', async () => {
+    const failures = [down, ...[200, 403, 500, 503].map((status) => () => new Response(null, { status }))];
+    for (const session of [() => Response.json({ user: owner }), unavailable]) {
+      for (const failed of failures) {
+        let logout: () => Response = failed;
+        const page = await load({ cookie: signedIn, session, logout: () => logout() });
+        const [button] = page.controls();
+        const { menu, out, failure } = menuOf(page);
+        assert.equal(failure.getAttribute('role'), 'alert');
+        page.send(button, 'click');
+        page.send(out, 'click');
+        await page.settle();
+        assert.equal(failure.textContent, 'Could not sign out. Try again.');
+        assert.deepEqual([page.reloads(), menu.hidden], [0, false]);
+        page.speak('es');
+        assert.equal(failure.textContent, 'No se ha podido salir. Inténtalo de nuevo.');
+
+        logout = () => signedOut;
+        page.send(out, 'click');
+        assert.equal(failure.textContent, '', 'emptied, so that a second failure is read too');
+        await page.settle();
+        assert.equal(page.reloads(), 1);
+      }
+    }
+  });
+
+  it('says so when it comes back, if it was out of the page when it failed', async () => {
+    const page = await load({ cookie: signedIn, user: owner, logout: down });
+    const [account] = page.find('moilolon-account');
+    const { out, failure } = menuOf(page);
+    page.send(out, 'click');
+    account.remove();
+    await page.settle();
+    assert.equal(failure.textContent, '');
+    page.body.append(account);
+    assert.equal(failure.textContent, 'Could not sign out. Try again.');
   });
 });
 

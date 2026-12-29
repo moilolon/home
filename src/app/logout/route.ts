@@ -1,6 +1,6 @@
 import type { NextRequest } from 'next/server.js';
 import { createRouteClient } from '@moilolon/auth';
-import { clearMarker, formNext, fromOurSites, keepNext, seeOther } from '../../lib/auth.ts';
+import { allowReading, clearMarker, formNext, fromOurSites, keepNext, seeOther } from '../../lib/auth.ts';
 
 // The form of Supabase's codes. An answer that is not Supabase's could bring a token as its code.
 const CODE = /^[a-z]+(_[a-z]+)*$/;
@@ -27,5 +27,7 @@ export async function POST(request: NextRequest) {
   clearMarker(response);
   // The one of a sign-in left halfway
   keepNext(response, null);
+  // For nav.js, which asks from the page and has to know whether it went well
+  allowReading(request, response);
   return response;
 }
