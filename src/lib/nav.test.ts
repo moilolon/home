@@ -62,6 +62,7 @@ class Element {
 
   setAttribute(name: string, value: string) { this.attributes[name] = value; }
   getAttribute(name: string) { return this.attributes[name] ?? null; }
+  removeAttribute(name: string) { delete this.attributes[name]; }
   hasAttribute(name: string) { return name in this.attributes; }
   addEventListener(type: string, listener: Listener) { (this.listeners[type] ??= []).push(listener); }
   removeEventListener(type: string, listener: Listener) {
@@ -582,6 +583,29 @@ describe('nav.js account button when home does not say who it is', () => {
     assert.equal(page.requests.length, 1);
   });
 
+  it('is unknown when home takes over 10 seconds, and takes a late answer', async (t) => {
+    let answer: (response: Response) => void = () => {};
+    const session = () => new Promise<Response>((resolve) => {
+      answer = resolve;
+    });
+    const real = setTimeout;
+    const wait = () => new Promise((resolve) => real(resolve, 10));
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const loading = load({ cookie: signedIn, session });
+    await wait();
+    t.mock.timers.tick(10);
+    const page = await loading;
+    t.mock.timers.tick(9_980);
+    assert.equal(page.controls()[0].title, 'Sign in');
+    t.mock.timers.tick(10);
+    assert.equal(page.controls()[0].title, 'Account: Your session could not be checked');
+    page.page.emit('visibilitychange');
+    assert.equal(page.requests.length, 1, 'the first request still counts');
+    answer(Response.json({ user: owner }));
+    await wait();
+    assert.equal(page.controls()[0].title, 'Account: <img src=x>');
+  });
+
   it('keeps the focus in the button, and one listener of the page, when it changes', async () => {
     let session: () => Response = unavailable;
     const page = await load({ cookie: signedIn, session: () => session() });
@@ -641,6 +665,70 @@ describe('nav.js sign-out', () => {
         assert.equal(page.reloads(), 1);
       }
     }
+  });
+
+  it('forgets the failure when home then says who it is', async () => {
+    let session: () => Response = unavailable;
+    const page = await load({ cookie: signedIn, session: () => session(), logout: down });
+    page.send(page.controls()[0], 'click');
+    page.send(menuOf(page).out, 'click');
+    await page.settle();
+    assert.notEqual(menuOf(page).failure.textContent, '');
+    session = () => Response.json({ user: owner });
+    page.page.emit('visibilitychange');
+    await page.settle();
+    page.speak('es');
+    assert.equal(menuOf(page).failure.textContent, '');
+  });
+
+  it('forgets the failure when its menu is closed', async () => {
+    const page = await load({ cookie: signedIn, user: owner, logout: down });
+    const [button] = page.controls();
+    const { out, failure } = menuOf(page);
+    page.send(button, 'click');
+    page.send(out, 'click');
+    await page.settle();
+    assert.notEqual(failure.textContent, '');
+    page.send(button, 'click');
+    page.send(button, 'click');
+    page.speak('es');
+    assert.equal(failure.textContent, '');
+  });
+
+  it('keeps for the next opening a failure that comes with the menu closed', async () => {
+    const page = await load({ cookie: signedIn, user: owner, logout: down });
+    const [button] = page.controls();
+    const { out, failure } = menuOf(page);
+    page.send(button, 'click');
+    page.send(out, 'click');
+    page.send(page.body, 'click');
+    await page.settle();
+    page.send(page.body, 'click');
+    page.send(button, 'click');
+    assert.equal(failure.textContent, 'Could not sign out. Try again.');
+  });
+
+  it('shows that it waits, for 15 seconds at most', async (t) => {
+    const limit = new AbortController();
+    const timeout = t.mock.method(AbortSignal, 'timeout', () => limit.signal);
+    const logout = () => new Promise<Response>((_, reject) => {
+      limit.signal.addEventListener('abort', () => reject(limit.signal.reason));
+    });
+    let session: () => Response = unavailable;
+    const page = await load({ cookie: signedIn, session: () => session(), logout });
+    const waiting = () => menuOf(page).out.getAttribute('aria-disabled');
+    assert.equal(waiting(), null);
+    page.send(menuOf(page).out, 'click');
+    assert.deepEqual(timeout.mock.calls.map((call) => call.arguments), [[15_000]]);
+    assert.equal(waiting(), 'true');
+    session = () => Response.json({ user: owner });
+    page.page.emit('visibilitychange');
+    await page.settle();
+    assert.equal(waiting(), 'true', 'also in the menu drawn meanwhile');
+    limit.abort();
+    await page.settle();
+    assert.equal(waiting(), null);
+    assert.equal(menuOf(page).failure.textContent, 'Could not sign out. Try again.');
   });
 
   it('says so when it comes back, if it was out of the page when it failed', async () => {

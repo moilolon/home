@@ -104,19 +104,21 @@ It also defines `<moilolon-account>`, a round button for the right end of a site
 after the theme button, in `src/components/controls.tsx`): without a session a person icon that
 links to the login, with one the GitHub avatar (only ever the `src` of an image, from `https`) and a
 menu with the name, written as text, and "Sign out". When home does not say who it is (a 503, any
-other error or no answer) it is not nobody: a person with a question mark, whose menu says that the
-session could not be checked and has the same "Sign out". Only the element brings it: the switcher
-adds no account button, so a site without it shows none (and may draw its own entry). Its menu is
-moved to stay inside the window, sideways and above the button when it does not fit below, when it
-opens and when the window is resized. `/api/session` is asked once per page and only when the
-`moilolon-session` cookie is there; while the answer is unknown, again when the page is seen again,
-when the network is back and when another button comes into the page. "Sign out" is a `fetch` `POST`
-to home's `/logout` that does not follow its redirect: the redirect is the sign-out done, and the
-page is loaded again; anything else, or 15 seconds with no answer, is a failure, which the menu says
-under the button (`role="alert"`), and it can be tried again. Its URLs are joined from `HOME`, so
-that the link check does not visit them. `src/lib/nav.test.ts` checks it. Text colour is inherited
-and the panel follows the page's `color-scheme`; `--moilolon-nav-surface`, `--moilolon-nav-text` and
-`--moilolon-nav-border` override them.
+other error or no answer in 10 seconds, though a later one still counts) it is not nobody: a person
+with a question mark, whose menu says that the session could not be checked and has the same "Sign
+out". Only the element brings it: the switcher adds no account button, so a site without it shows
+none (and may draw its own entry). Its menu is moved to stay inside the window, sideways and above
+the button when it does not fit below, when it opens and when the window is resized. `/api/session`
+is asked once per page and only when the `moilolon-session` cookie is there; while the answer is
+unknown, again when the page is seen again, when the network is back and when another button comes
+into the page. "Sign out" is a `fetch` `POST` to home's `/logout` that does not follow its redirect:
+the redirect is the sign-out done, and the page is loaded again; anything else, or 15 seconds with
+no answer, is a failure, which the menu says under the button (`role="alert"`) until it is closed or
+the session is known, and it can be tried again. While it waits the button is `aria-disabled`, which
+keeps the focus. Its URLs are joined from `HOME`, so that the link check does not visit them.
+`src/lib/nav.test.ts` checks it. Text colour is inherited and the panel follows the page's
+`color-scheme`; `--moilolon-nav-surface`, `--moilolon-nav-text` and `--moilolon-nav-border` override
+them.
 
 ## Login
 

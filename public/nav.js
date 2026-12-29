@@ -58,6 +58,8 @@
   const SESSION = `${HOME}/api/session`;
   // A sign-out with no answer by then has failed, and can be tried again.
   const LOGOUT_TIMEOUT = 15_000;
+  // A session with no answer by then is unknown until it comes.
+  const SESSION_WAIT = 10_000;
 
   // What both menus look like, from the selectors of each: the box, closed and open, the mark under
   // the pointer of what is in it, and the ring of the focus. `own` is what only one has: the side it
@@ -120,7 +122,7 @@
       button.setAttribute('aria-expanded', String(show));
       toggled(show);
     };
-    const outside = (event) => { if (!event.composedPath().includes(owner)) open(false); };
+    const outside = (event) => { if (!panel.hidden && !event.composedPath().includes(owner)) open(false); };
 
     panel.hidden = true;
     button.setAttribute('aria-haspopup', 'true');
@@ -157,7 +159,9 @@
     .note { padding: 8px 10px 4px; }
     .failed { padding: 4px 10px 8px; }
     .failed:empty { position: absolute; padding: 0; }
+    .note, .failed { font-weight: 400; }
     .menu button { all: unset; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+    .menu button[aria-disabled] { opacity: 0.5; cursor: default; }
     ${menuStyles({ control: '.control', panel: '.menu', item: '.menu button', own: 'right: 0; min-width: 180px; gap: 4px;' })}
   `;
 
@@ -182,14 +186,21 @@
     }
   };
 
-  const loadSession = async () => {
-    if (asked) return;
-    asked = true;
-    const found = await askSession();
-    if (found === UNKNOWN) asked = false;
+  const show = (found) => {
     if (found === user) return;
     user = found;
     elements.forEach((element) => element.draw());
+  };
+
+  const loadSession = async () => {
+    if (asked) return;
+    asked = true;
+    // Not aborted: its answer may bring a session renewed, and a late one still counts.
+    const late = setTimeout(() => show(UNKNOWN), SESSION_WAIT);
+    const found = await askSession();
+    clearTimeout(late);
+    if (found === UNKNOWN) asked = false;
+    show(found);
   };
 
   // The names of the buttons, the tooltip and the menus follow the language of the page, and an
@@ -264,6 +275,9 @@
     toggled(show) {
       if (!show) {
         window.removeEventListener('resize', this.refit);
+        // What it said of a failed sign-out is not for the next opening, nor for another state.
+        this.failed = false;
+        this.failure.textContent = '';
         return;
       }
       this.fit();
@@ -323,6 +337,9 @@
       this.who.textContent = who;
       this.out.textContent = text.out;
       this.failure.textContent = this.failed ? text.failed : '';
+      // Not `disabled`, which would lose the focus. Here, for a menu drawn while home answers too.
+      if (this.leaving) this.out.setAttribute('aria-disabled', 'true');
+      else this.out.removeAttribute('aria-disabled');
       this.label(`${text.of}: ${who}`);
       // The words may have changed its size.
       if (!this.menu.hidden) this.fit();
