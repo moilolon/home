@@ -18,8 +18,9 @@ CREATE SCHEMA IF NOT EXISTS private;
 REVOKE ALL ON SCHEMA private FROM anon, authenticated, PUBLIC;
 
 -- Whether the session of the request's token still exists, and is of the person of that token.
--- Supabase Auth deletes the row of auth.sessions when a session ends, and keeps it, with its id,
--- when the token is renewed. With no token, or one with no session_id, it is false.
+-- Supabase Auth deletes the row of auth.sessions at a sign-out, and with its user, and keeps it, with
+-- its id, when the token is renewed. A session ended by a time limit may keep its row, and then
+-- counts as open. With no token, or one with no session_id, it is false.
 -- SECURITY DEFINER because authenticated cannot read auth.sessions, nor should it: it gives a yes or
 -- no about the caller's own token, and takes no argument, so nobody can ask about another session.
 -- It says nothing of roles: the policy of each table names its own, whatever roles there are.

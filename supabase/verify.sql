@@ -3,7 +3,8 @@
 --
 -- It writes nothing, not even a row it would undo: it runs in one READ ONLY transaction, where
 -- Postgres refuses any write, and that ends in ROLLBACK. It only reads, calls the two hooks (which
--- only read) and session_is_open (which only reads too), and changes its role and settings until the transaction ends.
+-- only read) and session_is_open (which only reads too), and changes its role and settings until the
+-- transaction ends.
 --
 -- The cases that need a row use what the database already has, found when it runs. Nothing of it
 -- is printed: an answer is described in words, an error of a hook or a policy by its code, and a

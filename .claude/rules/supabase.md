@@ -45,9 +45,10 @@ each site (portfolio's server client).
   `user_role` = `owner` (policy on `auth.jwt() ->> 'user_role'`) and its session still exists
   (`private.session_is_open()`): after a sign-out, or once the session is deleted, a token that has
   not run out reads no message, and neither does one with no `session_id`. What it gets is no row,
-  and not an error. A session past a time limit whose row is still there counts as open;
-  `config.toml` sets no such limit. No insert, update or delete, and nothing on `allowed_users` or `roles`.
-  Any other role signs in and reads no message.
+  and not an error. A session that ended in a way that keeps its row (a time limit, one session per
+  user, a reused refresh token) counts as open until its token runs out; `config.toml` sets none of
+  those limits. No insert, update or delete, and nothing on `allowed_users` or `roles`. Any other
+  role signs in and reads no message.
 - `supabase_auth_admin`: `SELECT` on `allowed_users` and `EXECUTE` on the two hooks.
 - `service_role`: server side only, with the `sb_secret_...` key (the legacy JWT `anon` /
   `service_role` keys are deprecated, do not use them). It bypasses RLS, but that is not a table
@@ -67,7 +68,7 @@ each site (portfolio's server client).
   `supabase/supabase.test.ts` fails without it, and lists those policies by name.
 - Every function that must not be called from outside (an auth hook, anything `SECURITY
   DEFINER`) fixes its `search_path`, and revokes `EXECUTE` from `anon`, `authenticated` and
-  `public` in the same migration. `supabase/supabase.test.ts` checks it, and that 001 to 005
+  `public` in the same migration. `supabase/supabase.test.ts` checks it, and that 001 to 006
   are untouched. The hash of a new migration goes there in its own pull request, once reviewed and
   before it is applied; right before applying it, the hash of the file is compared with that one:
   `tr -d '\r' < <file> | sha256sum`, because Git on Windows may write it with CRLF. A comment in a
@@ -111,6 +112,14 @@ nothing else is merged: `main` would not have a file the history names, and the 
 2. `supabase migration list --remote`: local and remote must agree, but for the new ones. A
    migration that was applied by hand is not in the remote history; repair it
    (`supabase migration repair --remote`) instead of pushing it again.
+   Before 006, look at the project too, with `supabase db query --remote --read-only "<sql>"`.
+   Expected: four times true.
+   ```sql
+   SELECT has_table_privilege('postgres', 'auth.sessions', 'SELECT') AS postgres_reads_sessions,
+   (SELECT rolbypassrls FROM pg_roles WHERE rolname = 'postgres') AS postgres_skips_rls,
+   to_regnamespace('private') IS NULL AS no_schema_private,
+   EXISTS (SELECT 1 FROM auth.sessions s JOIN auth.identities i ON i.user_id = s.user_id JOIN public.allowed_users u ON u.github_id::text = i.provider_id WHERE i.provider = 'github' AND u.role = 'owner') AS owner_has_a_session;
+   ```
 3. `supabase db push --remote --dry-run`, which names what it would apply, and then without
    `--dry-run`: the functions and tables first. Each migration is one transaction together with its
    entry in the history: if a statement fails, nothing of that file stays.
@@ -210,7 +219,8 @@ All of this, and not only that there is no error:
   right results are partial, with the policy, the token hook or `session_is_open` compared by its
   text only: with a session and no message, 63 and 13; with messages and no session, 60 and 16, or
   58 and 18 if nobody has signed in either; with neither message nor session, 59 and 17, or 57 and
-  19. A role or a person more changes none of them. Any other count is not a pass;
+  19; with a session but nobody listed who has signed in, 68 and 8 with messages, or 61 and 15
+  without. A role or a person more changes none of them. Any other count is not a pass;
   one check more and one skipped less, with no `skipped` line for "a user who is not listed", is
   somebody whose row was removed and whose user is still in Supabase Auth.
 - The six skipped of the first are: a new message is pending with no attempts, and the token hook
@@ -272,6 +282,30 @@ the messages, and only `verify.sql` says so.
   it sees them signed in until it expires (`jwt_expiry` in `config.toml`). They can sign in again with
   GitHub. It has not been tried on the project yet.
 
+## Undoing 006
+
+Only if it has to go: a token whose session has ended reads again until it runs out. No row changes.
+Save it outside the repository, as `undo-006.sql`. It is one statement, so it is done whole or not
+at all:
+
+```sql
+DO $undo$ BEGIN
+  DROP POLICY contact_messages_owner_select ON public.contact_messages;
+  CREATE POLICY contact_messages_owner_select ON public.contact_messages
+    FOR SELECT TO authenticated
+    USING ((SELECT auth.jwt() ->> 'user_role') = 'owner');
+  DROP FUNCTION private.session_is_open();
+  DROP SCHEMA private;
+END $undo$;
+```
+
+1. `supabase db query --remote -f <path>/undo-006.sql`. If another policy uses the function, or
+   `private` holds anything else, it fails and changes nothing.
+2. `supabase migration repair --remote --status reverted 006`.
+3. Close its pull request, or revert it if it was merged. Nothing else is merged before that: the
+   next merge to `main` would apply 006 again.
+4. The `verify.sql` of before it (`git show 6516622:supabase/verify.sql`) must pass, with 58 and 6.
+
 ## Undoing 005
 
 Only if it has to go. No row of `allowed_users` changes; the roles are free text again. Migrations
@@ -291,7 +325,7 @@ END $undo$;
    GitHub app, *Applying*), applies it again: nothing else is merged before the revert. The
    `verify.sql` of before it (`git show ac6f87b:supabase/verify.sql`) must pass, with its own counts:
    54 and 6. It expects nobody but the owner, so it fails while another person is on the list; and it
-   does not know 006, so it fails too while that one is applied.
+   does not know 006, which is undone first.
 
 Nobody runs a command that writes to the project outside these procedures. The one thing that may
 write to it by itself is Supabase's GitHub app, on a push to `main` (*Applying*).

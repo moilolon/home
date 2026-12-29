@@ -32,13 +32,14 @@ describe('migrations', () => {
     });
   });
 
-  it('001 to 005 are the ones applied to the project', () => {
+  it('001 to 006 are the ones applied to the project', () => {
     const hash = (name: string) => createHash('sha256').update(sql.get(name)!).digest('hex');
     assert.equal(hash(files[0]), 'a74bcbac05e23bd4e6f37f237a65ac6a57f35159ab8a47dcbbdd7cf16a3064bf');
     assert.equal(hash(files[1]), '99188f1bfe9f203e333318947bb51bee8a374083f1723bbd1e6b2f4b9ceb00bd');
     assert.equal(hash(files[2]), '9c6288a655c4e56d75564f70ab6fbd80f0a20fa040189c4fb5dd4f42f4e67472');
     assert.equal(hash(files[3]), 'ebd6057a02f27d1b18296860e1f7f001b2003c497397888d0154665e1313f93d');
     assert.equal(hash(files[4]), '57ac970fc0943e2ed74a92c210b03d9219b7d8d90b8b0f28ae6403beff965967');
+    assert.equal(hash(files[5]), 'e8724dc6d48c84682b6aec271db555d183a289c93696c2e9a66666bd88df85d5');
   });
 
   it('revoke execute from the public roles on every function they create', () => {
