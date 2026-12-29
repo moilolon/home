@@ -154,8 +154,9 @@
     .control svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
     .control img { display: block; width: 100%; height: 100%; object-fit: cover; }
     .name { padding: 8px 10px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .note, .failed { padding: 8px 10px 4px; }
-    .failed:empty { padding: 0; margin-top: -4px; }
+    .note { padding: 8px 10px 4px; }
+    .failed { padding: 4px 10px 8px; }
+    .failed:empty { position: absolute; padding: 0; }
     .menu button { all: unset; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
     ${menuStyles({ control: '.control', panel: '.menu', item: '.menu button', own: 'right: 0; min-width: 180px; gap: 4px;' })}
   `;
