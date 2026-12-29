@@ -16,6 +16,13 @@ const sql = new Map(files.map((name) => [name, read(new URL(name, migrationsDir)
 // Statements without their comments, to look at what the SQL does and not at what it says.
 const code = (text: string) => text.replace(/--.*$/gm, '');
 
+// Who may execute each function of the migrations, and nobody else but its owner
+const EXECUTED_BY = new Map([
+  ['public.before_user_created_hook', 'supabase_auth_admin'],
+  ['public.custom_access_token_hook', 'supabase_auth_admin'],
+  ['private.session_is_open', 'authenticated'],
+]);
+
 describe('migrations', () => {
   it('keep their names and their order, with no number missing or repeated', () => {
     assert.ok(files.length >= 5);
@@ -25,30 +32,29 @@ describe('migrations', () => {
     });
   });
 
-  it('001 to 005 are the ones applied to the project', () => {
+  it('001 to 006 are the ones applied to the project', () => {
     const hash = (name: string) => createHash('sha256').update(sql.get(name)!).digest('hex');
     assert.equal(hash(files[0]), 'a74bcbac05e23bd4e6f37f237a65ac6a57f35159ab8a47dcbbdd7cf16a3064bf');
     assert.equal(hash(files[1]), '99188f1bfe9f203e333318947bb51bee8a374083f1723bbd1e6b2f4b9ceb00bd');
     assert.equal(hash(files[2]), '9c6288a655c4e56d75564f70ab6fbd80f0a20fa040189c4fb5dd4f42f4e67472');
     assert.equal(hash(files[3]), 'ebd6057a02f27d1b18296860e1f7f001b2003c497397888d0154665e1313f93d');
     assert.equal(hash(files[4]), '57ac970fc0943e2ed74a92c210b03d9219b7d8d90b8b0f28ae6403beff965967');
+    assert.equal(hash(files[5]), 'e8724dc6d48c84682b6aec271db555d183a289c93696c2e9a66666bd88df85d5');
   });
 
   it('revoke execute from the public roles on every function they create', () => {
     const all = [...sql.values()].map(code).join('\n');
-    const functions = [...all.matchAll(/create\s+(?:or\s+replace\s+)?function\s+([\w.]+)\s*\(\s*\w+\s+(\w+)\s*\)/gi)];
-    assert.ok(functions.length >= 2, 'the two hook functions are expected');
-    for (const [, name, type] of functions) {
+    const functions = [...all.matchAll(/create\s+(?:or\s+replace\s+)?function\s+([\w.]+)\s*\(\s*(?:\w+\s+(\w+)\s*)?\)/gi)];
+    assert.deepEqual([...new Set(functions.map(([, name]) => name))].sort(), [...EXECUTED_BY.keys()].sort());
+    const grants = [...all.matchAll(/grant\s+execute\s+on\s+function\s+([\w.]+)\s*\([^)]*\)\s+to\s+([^;]+);/gi)];
+    assert.deepEqual(new Map(grants.map(([, name, roles]) => [name, roles.trim()])), EXECUTED_BY);
+    assert.equal(grants.length, EXECUTED_BY.size);
+    for (const [, name, type = ''] of functions) {
       const signature = `${name.replace('.', '\\.')}\\(${type}\\)`;
       assert.match(
         all,
         new RegExp(`revoke\\s+execute\\s+on\\s+function\\s+${signature}\\s+from\\s+anon\\s*,\\s*authenticated\\s*,\\s*public\\b`, 'i'),
         `${name} must be revoked from anon, authenticated and public`,
-      );
-      assert.match(
-        all,
-        new RegExp(`grant\\s+execute\\s+on\\s+function\\s+${signature}\\s+to\\s+supabase_auth_admin\\b`, 'i'),
-        `${name} must be granted to supabase_auth_admin`,
       );
     }
     // Every function must have been matched by the pattern above.
@@ -102,10 +108,16 @@ describe('migrations', () => {
       'grant select on public.contact_messages to authenticated',
       'drop policy if exists contact_messages_owner_select on public.contact_messages',
       'create policy contact_messages_owner_select on public.contact_messages for select to authenticated using ((select auth.jwt() ->> \'user_role\') = \'owner\')',
+      'drop policy if exists contact_messages_owner_select on public.contact_messages',
+      'create policy contact_messages_owner_select on public.contact_messages for select to authenticated using ( (select auth.jwt() ->> \'user_role\') = \'owner\' and (select private.session_is_open()) )',
     ]);
+    // The one function that runs with the rights of its owner, whole: it reads auth.sessions alone
+    const definer = 'create or replace function private.session_is_open() returns boolean language sql stable security definer set search_path = \'\' '
+      + 'as $$ select exists ( select 1 from auth.sessions s where s.id = (auth.jwt() ->> \'session_id\')::uuid and s.user_id = (auth.jwt() ->> \'sub\')::uuid ) $$';
+    assert.deepEqual(statements.filter((statement) => /\bsecurity definer\b/.test(statement)), [definer]);
     // The ways to reach it without its name, also inside a DO block. The last one writes a name in
     // Unicode escapes
-    for (const statement of statements) {
+    for (const statement of statements.filter((one) => one !== definer)) {
       assert.doesNotMatch(statement, /\bon all tables\b|\bdefault privileges\b|\bbypassrls\b|\bsecurity definer\b|\bexecute (?!on\b)|\bgrant (?!.* on )|\balter group\b|\bin (?:role|group)\b|\bu&/);
     }
   });
@@ -118,6 +130,32 @@ describe('migrations', () => {
     assert.ok(rolesOf(text).includes('owner'));
     const all = [...sql.values()].map(code).join('\n').replaceAll('"', '');
     assert.doesNotMatch(all, /\b(?:grant|policy)\b[^;]*\son\s[^;]*\broles\b/i);
+  });
+
+  it('let a signed-in person read only while their session exists, in every policy there is', () => {
+    // As the migrations leave them, in their order: a policy that is dropped does not count
+    const policies = new Map<string, string>();
+    const all = [...sql.values()].map(code).join('\n').replace(/\s+/g, ' ');
+    for (const [, verb, name, table, rest] of all.matchAll(/\b(create|drop|alter) policy (?:if exists )?(\w+) on ([\w.]+)([^;]*);/gi)) {
+      assert.notEqual(verb.toLowerCase(), 'alter', `${name}: a policy is changed with DROP and CREATE, which this test reads`);
+      if (verb.toLowerCase() === 'drop') policies.delete(`${table}.${name}`);
+      else policies.set(`${table}.${name}`, rest);
+    }
+    // Every one was read above, with the form it has
+    assert.equal(all.match(/\bpolicy\b/gi)!.length, all.match(/\b(?:create|drop) policy (?:if exists )?\w+ on [\w.]+[^;]*;/gi)!.length);
+    // Those of the hooks, which have no session, are for supabase_auth_admin alone
+    const people = [...policies].filter(([, rest]) => !/^ for \w+ to supabase_auth_admin using\b/i.test(rest));
+    assert.deepEqual(people.map(([name]) => name), ['public.contact_messages.contact_messages_owner_select']);
+    for (const [name, rest] of people) {
+      assert.match(rest, /^ for select to authenticated using \( .* and \(select private\.session_is_open\(\)\) \)$/i, `${name} must end in AND (SELECT private.session_is_open())`);
+      assert.doesNotMatch(rest, /\bor\b/i, `${name}: an OR may leave the session out`);
+    }
+  });
+
+  it('keep the schema private closed to the public roles', () => {
+    const all = [...sql.values()].map(code).join('\n').replace(/\s+/g, ' ');
+    assert.match(all, /revoke all on schema private from anon, authenticated, public;/i);
+    assert.doesNotMatch(all, /\bgrant\b[^;]*\bon schema private\b/i);
   });
 
   it('name in their policies only roles that exist', () => {
@@ -144,7 +182,7 @@ describe('verify.sql', () => {
   const statements = text.replace(/'(?:[^']|'')*'/g, ' ');
   // By name, so that a later migration that replaces a function is the one that counts
   const bodies = new Map([...[...sql.values()].join('\n')
-    .matchAll(/^create\s+(?:or\s+replace\s+)?function\s+public\.(\w+)[\s\S]*?(\$\w*\$)([\s\S]*?)\2/gim)]
+    .matchAll(/^create\s+(?:or\s+replace\s+)?function\s+(\w+\.\w+)[\s\S]*?(\$\w*\$)([\s\S]*?)\2/gim)]
     .map(([, name, , body]) => [name, body]));
   const names = (pattern: RegExp) => [...migrations.matchAll(pattern)].map((match) => match[1]);
 
@@ -166,11 +204,11 @@ describe('verify.sql', () => {
     assert.doesNotMatch(statements, /\binto\b/i);
     // Functions that write, that run SQL from a text, or that reach outside the transaction
     assert.doesNotMatch(text, /\b(?:dblink\w*|setval|nextval|pg_notify|pg_logical_\w+|pg_(?:terminate|cancel)_backend|pg_(?:try_)?advisory_\w+|lo_\w+|\w+_to_xml\w*|ts_stat|net\.http\w*|cron\.\w+)\b/i);
-    // The search_path is empty: what has no schema is Postgres's own. With one, only the hooks,
-    // which only read, and auth.jwt() are called
+    // The search_path is empty: what has no schema is Postgres's own. With one, only the
+    // functions of the migrations, which only read, and auth.jwt() are called
     assert.match(statements, /^set\s+local\s+search_path\s*=\s*;/im);
     const called = [...statements.matchAll(/([\w\x22]+\s*\.\s*[\w\x22]+)\s*\(/g)].map((match) => match[1]);
-    assert.deepEqual([...new Set(called)].sort(), ['auth.jwt', ...[...bodies.keys()].map((name) => `public.${name}`)].sort());
+    assert.deepEqual([...new Set(called)].sort(), ['auth.jwt', ...bodies.keys()].sort());
     for (const [name, body] of bodies) {
       assert.doesNotMatch(body, /\b(?:insert|update|delete|merge|truncate|execute|perform|create|alter|drop)\b/i, `${name} must only read`);
     }
@@ -182,7 +220,7 @@ describe('verify.sql', () => {
   });
 
   it('prints nothing the database holds', () => {
-    const real = /\b(?:answer|event|listed|unlisted|user_\w+|messages\w*|visible|claims|sqlerrm|message_text|pg_exception_\w+)\b/i;
+    const real = /\b(?:answer|event|listed|unlisted|user_\w+|session_(?!is_open\b)\w+|messages\w*|visible|claims|sqlerrm|message_text|pg_exception_\w+)\b/i;
     // Only words reach `seen`: what is compared is left out, what it is given stays
     const given = [...statements.matchAll(/\bseen\s*:=([^;]*);/gi)].map((match) => match[1]);
     const said = [...statements.matchAll(/\breport\s*:=([^;]*);/gi)].map((match) => match[1]);
@@ -212,17 +250,17 @@ describe('verify.sql', () => {
     assert.doesNotMatch(text.slice(first, text.indexOf(';', first)), /found/i);
     assert.doesNotMatch(text.slice(first), /\bpg_get_(?!userbyid\b)\w+|\bproconfig\b/i);
 
-    // A hook is called only once its code is known to be that of the migration
+    // A function is called only once its code is known to be that of the migration
     const compared = text.indexOf('has the code of the migration');
-    const call = Math.min(...[...bodies.keys()].map((name) => text.indexOf(`public.${name}(chk`)));
+    const call = Math.min(...[...bodies.keys()].map((name) => text.indexOf(`:= ${name}(chk`)).filter((at) => at >= 0), text.indexOf('CASE WHEN private.session_is_open()'));
     assert.ok(first < compared && compared < call);
     assert.match(text.slice(compared, call), /\braise\s+exception\b/i);
   });
 
-  it('knows the code of each hook, as its last migration leaves it', () => {
+  it('knows the code of each function, as its last migration leaves it', () => {
     for (const [name, body] of bodies) {
       const hash = createHash('sha256').update(body).digest('hex');
-      assert.ok(text.includes(`'${name}', '${hash}'`), `verify.sql must expect the sha256 ${hash} of ${name}`);
+      assert.ok(text.includes(`'${name.replace('.', '\', \'')}', '${hash}'`), `verify.sql must expect the sha256 ${hash} of ${name}`);
     }
   });
 
@@ -240,7 +278,8 @@ describe('verify.sql', () => {
 
   it('names everything the migrations create, and has a check from each of them', () => {
     const created = [
-      ...names(/create\s+(?:or\s+replace\s+)?function\s+(?:public\.)?(\w+)/gi),
+      ...names(/create\s+(?:or\s+replace\s+)?function\s+(?:(?:public|private)\.)?(\w+)/gi),
+      ...names(/create\s+schema\s+(?:if\s+not\s+exists\s+)?(\w+)/gi),
       ...names(/create\s+policy\s+(\w+)/gi),
       ...names(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?(\w+)/gi),
       ...names(/create\s+(?:unique\s+)?index\s+(?:if\s+not\s+exists\s+)?(\w+)/gi),
@@ -278,6 +317,19 @@ describe('verify.sql', () => {
       assert.match(before, /\('(?:\d{3}, )*005(?:, \d{3})*$/);
       assert.match(after, /^\s*\(SELECT\b/, `${name}: it must be read from the database`);
     }
+  });
+
+  it('keeps the checks of the session, with what they expect', () => {
+    const joined = text.replace(/'\s*\n\s*'/g, '').replace(/\s+/g, ' ');
+    for (const line of [
+      '(\'004, 006\', \'contact_messages_owner_select is the only policy of contact_messages, and asks for the session\', \'contact_messages_owner_select: permissive r to authenticated using SELECTauth.jwt->>\'\'user_role\'\'=\'\'owner\'\'ANDSELECTprivate.session_is_openASsession_is_open check none\', (SELECT',
+      '(\'006\', \'session_is_open is the function the migration defines\', \'() returns boolean, sql, stable, definer, search_path=""\', (SELECT',
+      '(\'006\', \'session_is_open is executed by authenticated and by nobody else\', \'authenticated\', (SELECT',
+      '(\'006\', \'the owner of session_is_open reads auth.sessions whole\', \'true\', (SELECT',
+      '(\'006\', \'the public roles hold nothing on the schema private\', \'none\', (SELECT',
+      '(\'006\', \'a token with user_role owner whose session has ended reads no message\', \'authenticated\', \'none\', true, session_claims || jsonb_build_object(\'user_role\', \'owner\', \'session_id\', gen_random_uuid()))',
+      '(\'006\', \'a token with user_role owner and no session_id reads no message\', \'authenticated\', \'none\', true, session_claims - \'session_id\' || \'{"user_role": "owner"}\')',
+    ]) assert.ok(joined.includes(line), `verify.sql must have ${line}`);
   });
 
   it('holds no real id, name or email', () => {
