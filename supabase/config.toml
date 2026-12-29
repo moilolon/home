@@ -16,6 +16,7 @@ additional_redirect_urls = [
 ]
 # How long an access token lasts, in seconds. The one of a session that has ended, or of a person
 # who was removed, is good until it runs out: ten minutes, not the hour Supabase gives by default.
+# Once its session has ended it reads no row, though (migration 006).
 jwt_expiry = 600
 # GitHub is the only way in: no anonymous users, and no linking of other identities by hand.
 enable_anonymous_sign_ins = false

@@ -171,7 +171,10 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   least the package gives it, as an access token lasts less (`supabase/config.toml`).
 - A sign-out is of this browser alone (scope `local`): it ends the sessions in the cookies home is
   sent, the kept copies and those of other people too, removes those cookies whatever happens, and
-  leaves the person's sessions on other devices. A session stays valid at Supabase, and home logs
+  leaves the person's sessions on other devices. The access token of an ended session is still signed
+  and good until it runs out, so a site that only verifies it goes on seeing the person until then,
+  but it reads no row: the policies ask for the session too (migration 006,
+  `.claude/rules/supabase.md`, *Who may read what*). A session stays valid at Supabase, and home logs
   it, when its call fails, or when the browser holds more than eight that the package cannot verify
   (some eleven sign-ins with no sign-out). With more than 33 sessions the package signs some of
   those people out everywhere.
