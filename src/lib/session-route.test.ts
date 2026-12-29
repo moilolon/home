@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { registerHooks } from 'node:module';
-import { after, before, beforeEach, describe, it } from 'node:test';
+import { after, before, beforeEach, describe, it, type TestContext } from 'node:test';
 import { NextRequest } from 'next/server.js';
 
-process.env.SUPABASE_URL = 'https://fake.supabase.co';
+const PROJECT_URL = 'https://fake.supabase.co';
+process.env.SUPABASE_URL = PROJECT_URL;
 process.env.SUPABASE_PUBLISHABLE_KEY = 'filler';
 delete process.env.AUTH_COOKIE_DOMAIN;
 delete process.env.AUTH_ALLOWED_HOSTS;
@@ -130,13 +131,23 @@ before(() => {
     return failing.keys ? failing.keys() : Response.json({ keys: [jwk] });
   }) as typeof fetch;
 });
-beforeEach(() => {
+beforeEach((t) => {
+  stopClocks(t as TestContext);
   failing = {};
   asked = 0;
 });
 after(() => {
   globalThis.fetch = realFetch;
 });
+
+// Both clocks stand still until the test ends, so a stall of the machine is no time. Three windows go
+// by them: the package gives Supabase 5 s to answer, what proxy.ts tells the route serves for 10 s, and
+// a token counts as just issued for 30 s.
+function stopClocks(t: TestContext) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+}
 
 const MARK = /^[0-9a-f]{32}$/;
 const key = project.privateKey;
@@ -413,7 +424,9 @@ describe('GET /api/session', () => {
     });
   });
 
-  it('answers 503 without asking again when Supabase did not answer proxy.ts in time', async () => {
+  it('answers 503 without asking again when Supabase did not answer proxy.ts in time', async (t) => {
+    // The 10 ms below have to pass, so this case has the real clocks
+    t.mock.reset();
     const cookies = good();
     // The header is the package's own, so a change of its name fails here
     const forwarded = await updateSession(
@@ -446,11 +459,7 @@ describe('GET /api/session', () => {
     ['because of a ban', fails(400, 'user_banned')],
   ];
   for (const [name, refusal] of refused) {
-    it(`answers 503 without asking again when the renewal is refused to proxy.ts ${name}`, async (t) => {
-      // What is told serves for 10 s: the clocks stand still, so a stall of the machine is no time
-      t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
-      const now = performance.now();
-      t.mock.method(performance, 'now', () => now);
+    it(`answers 503 without asking again when the renewal is refused to proxy.ts ${name}`, async () => {
       let renewals = 0;
       // Asked again, Supabase would say that the session is over, and the route that there is nobody
       failing.token = () => {
@@ -469,10 +478,16 @@ describe('GET /api/session', () => {
     });
   }
 
-  // The last one: supabase-js keeps these keys in memory, and no later case could read others.
-  it('answers 503 and changes no cookie when the keys are not a list', async () => {
+  // supabase-js keeps these keys in memory, and could read no others of their project after them: this
+  // case has a project of its own.
+  it('answers 503 and changes no cookie when the keys are not a list', async (t) => {
+    process.env.SUPABASE_URL = 'https://nolist.supabase.co';
+    t.after(() => {
+      process.env.SUPABASE_URL = PROJECT_URL;
+    });
     failing = { keys: () => Response.json({ keys: {} }) };
-    isUnknown(await ask(good()));
+    const cookies = good().replace('sb-fake-', 'sb-nolist-');
+    isUnknown(await ask(cookies), ['sb-nolist-auth-token', /^base64-/]);
     assert.equal(asked, 1);
   });
 });
