@@ -24,7 +24,8 @@
 // takes the text colour and the variables above; --moilolon-account-border,
 // --moilolon-account-border-hover and --moilolon-account-background dress the circle. The login
 // lives in home; /api/session is only asked when the moilolon-session cookie says there may be a
-// session, so a visitor without one causes no request.
+// session, so a visitor without one causes no request. When home cannot tell who it is, the button
+// says so and still signs out.
 
 (() => {
   const SITES = [
@@ -34,8 +35,20 @@
   ];
   const LABEL = { en: 'Switch site', es: 'Cambiar de sitio' };
   const ACCOUNT = {
-    en: { in: 'Sign in', out: 'Sign out', of: 'Account' },
-    es: { in: 'Entrar', out: 'Salir', of: 'Cuenta' },
+    en: {
+      in: 'Sign in',
+      out: 'Sign out',
+      of: 'Account',
+      unknown: 'Your session could not be checked',
+      failed: 'Could not sign out. Try again.',
+    },
+    es: {
+      in: 'Entrar',
+      out: 'Salir',
+      of: 'Cuenta',
+      unknown: 'No se ha podido comprobar tu sesión',
+      failed: 'No se ha podido salir. Inténtalo de nuevo.',
+    },
   };
   // The paths are joined to the host so that the link check does not visit them: /logout only
   // takes a POST.
@@ -43,6 +56,10 @@
   const LOGIN = `${HOME}/login`;
   const LOGOUT = `${HOME}/logout`;
   const SESSION = `${HOME}/api/session`;
+  // A sign-out with no answer by then has failed, and can be tried again.
+  const LOGOUT_TIMEOUT = 15_000;
+  // A session with no answer by then is unknown until it comes.
+  const SESSION_WAIT = 10_000;
 
   // What both menus look like, from the selectors of each: the box, closed and open, the mark under
   // the pointer of what is in it, and the ring of the focus. `own` is what only one has: the side it
@@ -105,7 +122,7 @@
       button.setAttribute('aria-expanded', String(show));
       toggled(show);
     };
-    const outside = (event) => { if (!event.composedPath().includes(owner)) open(false); };
+    const outside = (event) => { if (!panel.hidden && !event.composedPath().includes(owner)) open(false); };
 
     panel.hidden = true;
     button.setAttribute('aria-haspopup', 'true');
@@ -139,8 +156,12 @@
     .control svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
     .control img { display: block; width: 100%; height: 100%; object-fit: cover; }
     .name { padding: 8px 10px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    form { display: grid; margin: 0; }
+    .note { padding: 8px 10px 4px; }
+    .failed { padding: 4px 10px 8px; }
+    .failed:empty { position: absolute; padding: 0; }
+    .note, .failed { font-weight: 400; }
     .menu button { all: unset; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+    .menu button[aria-disabled] { opacity: 0.5; cursor: default; }
     ${menuStyles({ control: '.control', panel: '.menu', item: '.menu button', own: 'right: 0; min-width: 180px; gap: 4px;' })}
   `;
 
@@ -148,32 +169,50 @@
   const elements = new Set();
   let watching = false;
 
-  // One session for every account button of the page, asked once.
+  // Home did not say who the visitor is (a 503, or no answer), which is not "nobody".
+  const UNKNOWN = Symbol('unknown');
+
+  // One session for every account button of the page, asked once: again only while it is unknown.
   let user = null;
-  let asked = null;
+  let asked = false;
 
   const askSession = async () => {
     if (!/(?:^|; )moilolon-session=/.test(document.cookie)) return null;
     try {
       const response = await fetch(SESSION, { credentials: 'include' });
-      return response.ok ? (await response.json()).user : null;
+      return response.ok ? (await response.json()).user : UNKNOWN;
     } catch {
-      return null;
+      return UNKNOWN;
     }
   };
 
-  const loadSession = () => {
-    asked = asked || askSession().then((found) => {
-      if (!found) return;
-      user = found;
-      elements.forEach((element) => element.draw());
-    });
+  const show = (found) => {
+    if (found === user) return;
+    user = found;
+    elements.forEach((element) => element.draw());
   };
 
-  // The names of the buttons, the tooltip and the menus follow the language of the page.
-  const watchLanguage = () => {
+  const loadSession = async () => {
+    if (asked) return;
+    asked = true;
+    // Not aborted: its answer may bring a session renewed, and a late one still counts.
+    const late = setTimeout(() => show(UNKNOWN), SESSION_WAIT);
+    const found = await askSession();
+    clearTimeout(late);
+    if (found === UNKNOWN) asked = false;
+    show(found);
+  };
+
+  // The names of the buttons, the tooltip and the menus follow the language of the page, and an
+  // unknown session is asked for again when the visitor comes back to the page or to the network.
+  const watchPage = () => {
     if (watching) return;
     watching = true;
+    const askAgain = () => {
+      if (user === UNKNOWN && document.visibilityState === 'visible') loadSession();
+    };
+    document.addEventListener('visibilitychange', askAgain);
+    window.addEventListener('online', askAgain);
     new MutationObserver(() => elements.forEach((element) => element.draw()))
       .observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
   };
@@ -189,6 +228,13 @@
   const personIcon = () => icon(
     ['circle', { cx: '12', cy: '8', r: '4' }],
     ['path', { d: 'M4 21a8 8 0 0 1 16 0' }],
+  );
+
+  // The person with a question mark beside it
+  const unknownIcon = () => icon(
+    ['circle', { cx: '10', cy: '8', r: '4' }],
+    ['path', { d: 'M2 21a8 8 0 0 1 11-7.4' }],
+    ['path', { d: 'M16.5 15.5a2.3 2.3 0 1 1 3.4 2c-.8.5-1.1.9-1.1 1.7M18.8 22v.01' }],
   );
 
   // The avatar is only ever the source of an image, and only from an https address.
@@ -217,7 +263,7 @@
       this.popup?.listen();
       elements.add(this);
       this.draw();
-      watchLanguage();
+      watchPage();
       loadSession();
     }
 
@@ -229,6 +275,9 @@
     toggled(show) {
       if (!show) {
         window.removeEventListener('resize', this.refit);
+        // What it said of a failed sign-out is not for the next opening, nor for another state.
+        this.failed = false;
+        this.failure.textContent = '';
         return;
       }
       this.fit();
@@ -274,54 +323,104 @@
       this.control.title = words;
     }
 
-    // With no session, a link to the login; with one, the avatar and its menu. The name comes
-    // from GitHub: it is written as text, never as HTML.
+    // With nobody, a link to the login; with somebody, the avatar and a menu with the name; and
+    // when it is not known, a menu that says so. Both menus sign out.
     draw() {
-      const text = ACCOUNT[lang()];
       if (!user) {
-        const link = make('a', { className: 'control' });
-        // The address of the page may have changed since the button was drawn.
-        const aim = () => { link.href = loginUrl(); };
-        ['pointerdown', 'focus', 'click'].forEach((type) => link.addEventListener(type, aim));
-        aim();
-        link.append(personIcon());
-        this.menu = null;
-        this.control = link;
-        this.label(text.in);
-        this.holder.replaceChildren(link);
+        this.drawLink();
         return;
       }
+      // Otherwise only the words change: the avatar is not loaded again and the menu stays as it is.
+      if (this.shown !== user) this.drawMenu();
+      const text = ACCOUNT[lang()];
+      const who = user === UNKNOWN ? text.unknown : user.name;
+      this.who.textContent = who;
+      this.out.textContent = text.out;
+      this.failure.textContent = this.failed ? text.failed : '';
+      // Not `disabled`, which would lose the focus. Here, for a menu drawn while home answers too.
+      if (this.leaving) this.out.setAttribute('aria-disabled', 'true');
+      else this.out.removeAttribute('aria-disabled');
+      this.label(`${text.of}: ${who}`);
+      // The words may have changed its size.
+      if (!this.menu.hidden) this.fit();
+    }
 
-      if (this.menu) {
-        // Only the words change: the avatar is not loaded again and the menu stays as it is.
-        this.out.textContent = text.out;
-        this.label(`${text.of}: ${user.name}`);
-        return;
-      }
+    drawLink() {
+      const link = make('a', { className: 'control' });
+      // The address of the page may have changed since the button was drawn.
+      const aim = () => { link.href = loginUrl(); };
+      ['pointerdown', 'focus', 'click'].forEach((type) => link.addEventListener(type, aim));
+      aim();
+      link.append(personIcon());
+      this.replace(link);
+      this.label(ACCOUNT[lang()].in);
+    }
 
+    // The words are written by draw(). The name comes from GitHub: it is written as text, never as
+    // HTML.
+    drawMenu() {
+      const unknown = user === UNKNOWN;
       const control = make('button', { type: 'button', className: 'control' });
-      control.append(avatar(user.avatar));
+      control.append(unknown ? unknownIcon() : avatar(user.avatar));
 
       const menu = make('div', { className: 'menu' });
-      const form = make('form', { method: 'post', action: LOGOUT });
-      const next = make('input', { type: 'hidden', name: 'next', value: location.href });
-      const out = make('button', { type: 'submit', textContent: text.out });
-      form.append(next, out);
-      menu.append(make('span', { className: 'name', textContent: user.name }), form);
+      this.who = make('span', { className: unknown ? 'note' : 'name' });
+      this.out = make('button', { type: 'button' });
+      this.out.addEventListener('click', () => this.signOut());
+      // In the menu from the start and empty, so that a screen reader reads what is written in it.
+      this.failure = make('span', { className: 'failed' });
+      this.failure.setAttribute('role', 'alert');
+      menu.append(this.who, this.out, this.failure);
 
-      // The address of the page may have changed since the menu was drawn.
-      control.addEventListener('click', () => { next.value = location.href; });
       // The Escape that closes this menu is not for the page too.
       this.addEventListener('keydown', (event) => {
         if (event.key === 'Escape' && !menu.hidden) event.stopPropagation();
       });
+      this.replace(control, menu);
       this.popup = popup(this, control, menu, (show) => this.toggled(show));
       this.popup.listen();
+    }
+
+    // Puts a control, and its menu if it has one, in the place of what there was. The focus stays
+    // in the element when it was in it.
+    replace(control, menu = null) {
+      const focused = this.shadowRoot.activeElement;
+      this.popup?.release();
+      this.popup = null;
       this.control = control;
       this.menu = menu;
-      this.out = out;
-      this.label(`${text.of}: ${user.name}`);
-      this.holder.replaceChildren(control, menu);
+      this.shown = user;
+      this.holder.replaceChildren(...(menu ? [control, menu] : [control]));
+      if (focused) control.focus();
+    }
+
+    // Asked for from the page and not with a form, to stay in it and say so when it fails. Home
+    // answers a redirect when it has signed out, and the page is loaded again without the session.
+    async signOut() {
+      if (this.leaving) return;
+      this.leaving = true;
+      this.failed = false;
+      this.draw();
+      let done = false;
+      try {
+        const response = await fetch(LOGOUT, {
+          method: 'POST',
+          credentials: 'include',
+          redirect: 'manual',
+          signal: AbortSignal.timeout(LOGOUT_TIMEOUT),
+        });
+        done = response.type === 'opaqueredirect';
+      } catch {
+        // No answer, or one this page may not read
+      }
+      if (done) {
+        location.reload();
+        return;
+      }
+      this.leaving = false;
+      this.failed = true;
+      // Out of the page, it is drawn when it comes back.
+      if (elements.has(this)) this.draw();
     }
   }
 
@@ -331,7 +430,7 @@
       this.popup.listen();
       elements.add(this);
       this.draw();
-      watchLanguage();
+      watchPage();
     }
 
     disconnectedCallback() {

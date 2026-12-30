@@ -100,17 +100,24 @@ Escape does not go on to the page, and its menu is moved to stay inside the wind
 both follow `<html lang>` at once (`draw()` of each element). Everything is built with
 `createElement`: the fake page of `src/lib/nav.test.ts` reads no HTML.
 
-It also defines `<moilolon-account>`, a round button for the right end of a site's bar (home
-puts it after the theme button, in `src/components/controls.tsx`): without a session a person
-icon that links to the login, with one the GitHub avatar (only ever the `src` of an image, from
-`https`) and a menu with the name, written as text, and "Sign out" (a `POST` to home's
-`/logout`). Only the element brings it: the switcher adds no account button, so a site without it
-shows none (and may draw its own entry). Its menu is moved to stay inside the window, sideways and
-above the button when it does not fit below, when it opens and when the window is resized.
-`/api/session` is asked once per page and only when the `moilolon-session` cookie is there. Its
-URLs are joined from `HOME`, so that the link check does not visit them. `src/lib/nav.test.ts`
-checks it. Text
-colour is inherited and the panel follows the page's `color-scheme`; `--moilolon-nav-surface`,
+It also defines `<moilolon-account>`, a round button for the right end of a site's bar (home puts it
+after the theme button, in `src/components/controls.tsx`): without a session a person icon that
+links to the login, with one the GitHub avatar (only ever the `src` of an image, from `https`) and a
+menu with the name, written as text, and "Sign out". When home does not say who it is (a 503, any
+other error or no answer in 10 seconds, though a later one still counts) it is not nobody: a person
+with a question mark, whose menu says that the session could not be checked and has the same "Sign
+out". Only the element brings it: the switcher adds no account button, so a site without it shows
+none (and may draw its own entry). Its menu is moved to stay inside the window, sideways and above
+the button when it does not fit below, when it opens and when the window is resized. `/api/session`
+is asked once per page and only when the `moilolon-session` cookie is there; while the answer is
+unknown, again when the page is seen again, when the network is back and when another button comes
+into the page, but never while a request still waits for its answer. "Sign out" is a `fetch` `POST`
+to home's `/logout` that does not follow its redirect: the redirect is the sign-out done, and the
+page is loaded again; anything else, or 15 seconds with no answer, is a failure, which the menu says
+under the button (`role="alert"`) until it is closed or the session is known, and it can be tried
+again. While it waits the button is `aria-disabled`, which keeps the focus. Its URLs are joined from
+`HOME`, so that the link check does not visit them. `src/lib/nav.test.ts` checks it. Text colour is
+inherited and the panel follows the page's `color-scheme`; `--moilolon-nav-surface`,
 `--moilolon-nav-text` and `--moilolon-nav-border` override them.
 
 ## Login
@@ -118,11 +125,12 @@ colour is inherited and the panel follows the page's `color-scheme`; `--moilolon
 The one sign-in of the sites, with GitHub, on `@moilolon/auth` (repo `moilolon/auth`): the session
 is the package's, in `httpOnly` cookies of the domain, and there is no secret key in this repo.
 
-- Routes: `/login` (the button; `?next=` is where to return), `POST /auth/signin` (starts the
-  OAuth flow), `GET /auth/callback` (the one return URL Supabase knows), `POST /logout` (a GET
-  answers 405), `/no-access` (static) and `/api/session` (who is signed in: name, avatar and
-  role, or nobody; no cache, and CORS with credentials only for the exact origin of an allowed
-  host). home has no private route.
+- Routes: `/login` (the button; `?next=` is where to return), `POST /auth/signin` (starts the OAuth
+  flow), `GET /auth/callback` (the one return URL Supabase knows), `POST /logout` (a GET answers
+  405; the same CORS as `/api/session`, so that `nav.js` can tell whether it went well),
+  `/no-access` (static) and `/api/session` (who is signed in: name, avatar and role, or nobody; no
+  cache, and CORS with credentials only for the exact origin of an allowed host). home has no
+  private route.
 - `/api/session` says nobody (and removes `moilolon-session`, whether or not session cookies came)
   only when it is sure: no session, one that Supabase says is over when it is renewed (by the code
   of its answer: `refresh_token_not_found`…), or a token that is not good (forged, an `alg` that is
@@ -139,9 +147,8 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   old refresh token is spent. The package's `getSession` gives `null` for both, so
   `src/lib/read-session.ts` reads the error itself. So somebody the hook refuses for good (their row
   was removed) keeps the session cookie and, once their token runs out, gets a 503 on each visit
-  until they sign out, which the account button does not offer them (`nav.js` draws a 503 as
-  nobody), or until their user is deleted in Supabase Auth (*Remove them*,
-  `.claude/rules/supabase.md`).
+  until they sign out, which the account button offers them (*`nav.js`*), or until their user is
+  deleted in Supabase Auth (*Remove them*, `.claude/rules/supabase.md`).
 - When Supabase refuses a renewal to `src/proxy.ts` without saying that the session is over,
   `/api/session` goes by that refusal, which the package passes on in a request header, and mostly
   does not ask again. When it does not, the visitor of an expired token gets a 503 for that request

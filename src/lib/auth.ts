@@ -148,6 +148,15 @@ export function allowedOrigin(origin: string | null): string | null {
   return url && URL.canParse(url) && new URL(url).origin === origin ? origin : null;
 }
 
+/** Lets a page of the sites, and no other, read the answer to what it asked with credentials. */
+export function allowReading(request: NextRequest, response: NextResponse) {
+  response.headers.set('Vary', 'Origin');
+  const origin = allowedOrigin(request.headers.get('origin'));
+  if (!origin) return;
+  response.headers.set('Access-Control-Allow-Origin', origin);
+  response.headers.set('Access-Control-Allow-Credentials', 'true');
+}
+
 /**
  * Whether a POST that signs in or out comes from one of the sites (or from this same host, as on
  * a preview), so another web cannot start or close a session. A browser that says nothing about
