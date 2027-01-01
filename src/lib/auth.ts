@@ -1,7 +1,13 @@
 // What the login routes of home share. The session itself is @moilolon/auth's; this is what home
 // adds: the marker cookie nav.js looks at, where the visitor goes back to and who may ask.
 import { createHash, randomBytes } from 'node:crypto';
-import { safeNext } from '@moilolon/auth';
+import {
+  allowedOrigin,
+  loginUrl,
+  removeCookie,
+  safeNext,
+  sharedCookieOptions,
+} from '@moilolon/auth';
 import { NextResponse, type NextRequest } from 'next/server.js';
 
 /**
@@ -18,8 +24,6 @@ export const SESSION_MARKER = 'moilolon-session';
  */
 export const NEXT_COOKIE = 'moilolon-next';
 
-// As long as the session cookies of @moilolon/auth
-const MARKER_MAX_AGE = 400 * 24 * 60 * 60;
 const MARK_BYTES = 16;
 /**
  * How long after its token was issued a session has its marker written again although it is right,
@@ -32,40 +36,6 @@ const MARK_BYTES = 16;
 const JUST_ISSUED_SECONDS = 30;
 const NEXT_MAX_AGE = 10 * 60;
 const NEXT_MAX_LENGTH = 2000;
-
-// The domain rule of the session cookies (@moilolon/auth does not export it)
-function cookieScope() {
-  const domain = process.env.AUTH_COOKIE_DOMAIN?.trim() || undefined;
-  return {
-    domain,
-    secure: !(process.env.NODE_ENV === 'development' && !domain),
-    sameSite: 'lax' as const,
-  };
-}
-
-interface RemovalOptions { path: string; httpOnly?: boolean }
-
-// `Expires` as well as `Max-Age=0`: Next.js drops the second when a route also writes through
-// `cookies()`.
-const removal = (options: RemovalOptions) =>
-  ({ ...cookieScope(), ...options, maxAge: 0, expires: new Date(0) });
-
-/**
- * With AUTH_COOKIE_DOMAIN, removes the cookie of the host alone, from before the domain was set: to
- * the browser it is another cookie. Without a domain it is the only one there is, and it stays.
- */
-function removeHostOnly(response: NextResponse, name: string, options: RemovalOptions) {
-  // `response.cookies` keeps one cookie per key, so this one has its own key and its real name in
-  // the options. Not when the name is already there: the removal would come after it.
-  if (!cookieScope().domain || response.cookies.has(name)) return;
-  response.cookies.set(`${name}!host-only`, '', { ...removal(options), name, domain: undefined });
-}
-
-/** Removes a cookie of home as @moilolon/auth its own: of the host alone, then of the domain. */
-function removeCookie(response: NextResponse, name: string, options: RemovalOptions) {
-  removeHostOnly(response, name, options);
-  response.cookies.set(name, '', removal(options));
-}
 
 /**
  * The mark of a session, from the claims of a token that was verified: the first 128 bits, in hex,
@@ -95,22 +65,20 @@ export function justIssued({ iat }: Record<string, unknown>) {
  */
 export const randomMark = () => randomBytes(MARK_BYTES).toString('hex');
 
+// For the hosts of the session cookies, and for as long
 export function setMarker(response: NextResponse, mark: string) {
-  response.cookies.set(SESSION_MARKER, mark, {
-    ...cookieScope(),
-    path: '/',
-    maxAge: MARKER_MAX_AGE,
-  });
+  response.cookies.set(SESSION_MARKER, mark, sharedCookieOptions());
 }
 
 /** The marker of a new sign-in, which leaves no older one of the host alone beside it. */
 export function startMarker(response: NextResponse, mark: string) {
-  removeHostOnly(response, SESSION_MARKER, { path: '/' });
+  // The value takes the place of the removal of the domain, and the one of the host alone stays
+  removeCookie(response, SESSION_MARKER);
   setMarker(response, mark);
 }
 
 export function clearMarker(response: NextResponse) {
-  removeCookie(response, SESSION_MARKER, { path: '/' });
+  removeCookie(response, SESSION_MARKER);
 }
 
 /** Keeps `next` for the callback, or forgets the previous one when there is none. */
@@ -118,7 +86,7 @@ export function keepNext(response: NextResponse, next: string | null) {
   const options = { httpOnly: true, path: '/auth' };
   if (next && next.length <= NEXT_MAX_LENGTH) {
     response.cookies.set(NEXT_COOKIE, next, {
-      ...cookieScope(),
+      ...sharedCookieOptions(),
       ...options,
       maxAge: NEXT_MAX_AGE,
     });
@@ -129,8 +97,7 @@ export function keepNext(response: NextResponse, next: string | null) {
 
 /** The one return URL Supabase knows: /auth/callback beside the sign-in. */
 export function callbackUrl() {
-  const login = process.env.AUTH_LOGIN_URL?.trim() || 'https://moilolon.com/login';
-  return new URL('/auth/callback', login).href;
+  return new URL('/auth/callback', loginUrl()).href;
 }
 
 /** A redirect the browser follows with a GET, never kept by a cache. */
@@ -139,13 +106,6 @@ export function seeOther(location: string) {
     status: 303,
     headers: { 'Location': location, 'Cache-Control': 'no-store' },
   });
-}
-
-/** The origin, if it is exactly that of a host on the list; `null` otherwise. */
-export function allowedOrigin(origin: string | null): string | null {
-  if (!origin) return null;
-  const url = safeNext(origin);
-  return url && URL.canParse(url) && new URL(url).origin === origin ? origin : null;
 }
 
 /** Lets a page of the sites, and no other, read the answer to what it asked with credentials. */

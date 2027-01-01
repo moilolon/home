@@ -133,9 +133,10 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   private route.
 - `/api/session` says nobody (and removes `moilolon-session`, whether or not session cookies came)
   only when it is sure: no session, one that Supabase says is over when it is renewed (by the code
-  of its answer: `refresh_token_not_found`…), or a token that is not good (forged, an `alg` that is
-  not its key's, or `bad_jwt`, `session_expired`, `session_not_found` or `user_not_found` from
-  Supabase). `bad_jwt` counts although the refresh token may still be good (a revoked signing key,
+  of its answer: `refresh_token_not_found`…), a refresh token that Supabase says it will never take
+  (`validation_failed` to its renewal), or a token that is not good (forged, an `alg` that is not
+  its key's, or `bad_jwt`, `session_expired`, `session_not_found` or `user_not_found` from
+  Supabase). The rule is the package's (`getVisitor`, `saysNobody`). `bad_jwt` counts although the refresh token may still be good (a revoked signing key,
   or a token that expires while its renewal gets a 429): then the visitor looks signed out until
   they sign in again, but a forged cookie does not keep the marker for ever. One limit is the
   package's: when `…-signed-out` names the session it reads and Supabase does not say whether that
@@ -145,7 +146,7 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   read, a renewal that the hook or a ban refuses) is a 503, and the sites keep what they knew. home
   changes no cookie in it, but it may carry the session the package renewed before the failure: the
   old refresh token is spent. The package's `getSession` gives `null` for both, so
-  `src/lib/read-session.ts` reads the error itself. So somebody the hook refuses for good (their row
+  the route asks `getVisitor`, which tells them apart. So somebody the hook refuses for good (their row
   was removed) keeps the session cookie and, once their token runs out, gets a 503 on each visit
   until they sign out, which the account button offers them (*`nav.js`*), or until their user is
   deleted in Supabase Auth (*Remove them*, `.claude/rules/supabase.md`).
