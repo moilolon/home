@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
-import { authMatcher } from '@moilolon/auth';
+import { authMatcher, UNKNOWN } from '@moilolon/auth';
 import { NextRequest } from 'next/server.js';
 import { GET as callback } from '../app/auth/callback/route.ts';
 import { POST as signin } from '../app/auth/signin/route.ts';
 import * as logout from '../app/logout/route.ts';
 import { config } from '../proxy.ts';
 import { clearMarker, seeOther, sessionMark, setMarker, startMarker } from './auth.ts';
-import { UNKNOWN } from './read-session.ts';
 import { sessionResponse } from './session-response.ts';
 
 // Filler values: nothing here talks to a real project.
@@ -109,13 +108,12 @@ const linesOf = (response: Response, name: string) =>
  * The exact lines with which @moilolon/auth, and home for its own, removes a cookie. With
  * AUTH_COOKIE_DOMAIN there are two, in this order: the one of the host alone, from before the
  * domain was set, and the one of the domain. To the browser they are different cookies. The
- * package writes a space after the name of the first, which browsers trim.
+ * first has a space after its name, which browsers trim.
  */
 function removalLines(name: string, scoped: boolean, { path = '/', httpOnly = true } = {}) {
   const line = (domain: string) =>
     `${name}=; Path=${path}; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; ${domain}Secure; ${httpOnly ? 'HttpOnly; ' : ''}SameSite=lax`;
-  const own = name.startsWith('sb-') ? line('').replace('=', ' =') : line('');
-  return scoped ? [own, line('Domain=.moilolon.com; ')] : [line('')];
+  return scoped ? [line('').replace('=', ' ='), line('Domain=.moilolon.com; ')] : [line('')];
 }
 
 const markerRemoval = (scoped: boolean) =>
@@ -303,13 +301,14 @@ describe('the marker', () => {
     }
   });
 
-  it('has no removal after it when the response already holds it', () => {
+  it('is written over, and only the one of the host alone removed after it, when the response already holds it', () => {
     const written = seeOther('/');
     setMarker(written, MARK);
     startMarker(written, MARK);
-    assert.deepEqual(undated(setCookies(written)), [markerLine(true)]);
+    const [ofHost, ofDomain] = markerRemoval(true);
+    assert.deepEqual(undated(setCookies(written)), [markerLine(true), ofHost]);
     clearMarker(written);
-    assert.deepEqual(setCookies(written), markerRemoval(true).slice(1));
+    assert.deepEqual(setCookies(written), [ofDomain, ofHost]);
   });
 });
 

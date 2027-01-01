@@ -102,7 +102,7 @@ describe('the code of home', () => {
     const files = [...list('src/'), ...list('public/')]
       .filter((file) => /\.[cm]?[jt]sx?$/.test(file) && !/\.test\.[cm]?[jt]sx?$/.test(file));
     // Nothing would be found either in files that are not read
-    for (const file of ['src/lib/read-session.ts', 'src/lib/session-response.ts', 'src/app/page.tsx', 'public/nav.js']) {
+    for (const file of ['src/app/api/session/route.ts', 'src/lib/session-response.ts', 'src/app/page.tsx', 'public/nav.js']) {
       assert.ok(files.includes(file), file);
     }
     const found = files.flatMap((file) => rolesIn(file, read(file)));

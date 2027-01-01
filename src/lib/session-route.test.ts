@@ -259,7 +259,7 @@ describe('the role in /api/session', () => {
   const answerFor = async (user_role: unknown) => {
     const { response, body } = await ask(cookie(key, { claims: { user_role } }));
     assert.equal(response.status, 200);
-    // home reads the token by itself (read-session.ts), and has to say what the package says
+    // What the other sites are told is what the package says to a page
     assert.equal(body.user.role, (await getSession())!.role);
     return body;
   };
@@ -324,6 +324,7 @@ describe('GET /api/session', () => {
       'session_expired',
       'session_not_found',
       'user_not_found',
+      'validation_failed',
     ].map((code): [string, () => string, typeof failing] =>
       [`when the renewal says ${code}`, expired, { token: fails(400, code) }]),
     ['when Supabase says the token is not good', symmetric, { user: fails(403, 'bad_jwt') }],

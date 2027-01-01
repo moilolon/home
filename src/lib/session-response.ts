@@ -1,5 +1,5 @@
 // What /api/session answers, for a session already read.
-import type { Session } from '@moilolon/auth';
+import { UNKNOWN, type Session, type Visitor } from '@moilolon/auth';
 import { NextResponse, type NextRequest } from 'next/server.js';
 import {
   allowReading,
@@ -10,7 +10,6 @@ import {
   sessionMark,
   setMarker,
 } from './auth.ts';
-import { UNKNOWN } from './read-session.ts';
 
 export interface User {
   name: string;
@@ -34,7 +33,7 @@ function userOf(session: Session): User {
 /** `UNKNOWN` answers a 503 and no user: it is not «nobody», and it changes no cookie. */
 export function sessionResponse(
   request: NextRequest,
-  session: Session | null | typeof UNKNOWN,
+  session: Visitor,
 ) {
   const unknown = session === UNKNOWN;
   const response = NextResponse.json(
