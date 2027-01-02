@@ -139,28 +139,32 @@ is the package's, in `httpOnly` cookies of the domain, and there is no secret ke
   Supabase). The rule is the package's (`getVisitor`, `saysNobody`). `bad_jwt` counts although the
   refresh token may still be good (a revoked signing key, or a token that expires while its renewal
   gets a 429): then the visitor looks signed out until they sign in again, but a forged cookie does
-  not keep the marker for ever. One limit is the package's: when `…-signed-out` names the session it
-  reads and Supabase does not say whether that one, or the next one of the same person, is good (a
-  429, a 5xx, a refusal), it gives no session, and home says nobody. With no answer in time it is a
-  503.
+  not keep the marker for ever. One limit is the package's, for a session that `…-signed-out` names
+  and whose token is still good: when Supabase does not say whether it is over (a 429, a 5xx, a
+  refusal), or says that it is but not whether the next one of the same person, with a token still
+  good too, is, the package gives no session, and home says nobody. With a token that has run out in
+  the place of either, what fails is its renewal, and it is a 503, as it is with no answer in time.
 - Anything else (no answer, a 429, a 5xx, a refused publishable key, signing keys that cannot be
   read, a renewal that the hook or a ban refuses) is a 503, and the sites keep what they knew. One
-  exception: when the renewal of an expired token fails so, and the browser also has an older copy of
-  that session with a token still good, the package may answer from that copy, and home says who it
-  is (auth's `CLAUDE.md`, *An older copy may say who is visiting*). In a 503 home changes no cookie,
-  but it may carry the session the package renewed before the failure: the old refresh token is
-  spent. The package's `getSession` gives `null` both for nobody and for a 503, so the route asks
-  `getVisitor`, which tells them apart. So somebody the hook refuses for good (their row was
-  removed) keeps the session cookie and, once their token runs out, gets a 503 on each visit until
-  they sign out, which the account button offers them (*`nav.js`*), or until their user is deleted
-  in Supabase Auth (*Remove them*, `.claude/rules/supabase.md`).
+  exception: when the renewal of an expired token is refused or fails so, and the browser also has an
+  older copy of that session with a token still good, the package may answer from that copy, and home
+  says who it is (auth's `CLAUDE.md`, *An older copy may say who is visiting*); not when the renewal
+  gets no answer in time, as `src/proxy.ts` then tells the route that nobody is known. It is a 503
+  too when Supabase says that the session is over but does not answer in time about another one kept
+  beside it: the next request says nobody. In a 503 home changes no cookie of its own, but it may
+  carry what the package wrote before the failure: the session it renewed, as the old refresh token
+  is spent, or the removal of one that is over. The package's `getSession` gives `null` both for
+  nobody and for a 503, so the route asks `getVisitor`, which tells them apart. So somebody the hook
+  refuses for good (their row was removed) keeps the session cookie and, once their token runs out,
+  gets a 503 on each visit until they sign out, which the account button offers them (*`nav.js`*), or
+  until their user is deleted in Supabase Auth (*Remove them*, `.claude/rules/supabase.md`).
 - When Supabase refuses a renewal to `src/proxy.ts` without saying that the session is over,
   `/api/session` goes by that refusal, which the package passes on in a request header, and mostly
   does not ask again. When it does not, the visitor of an expired token (with no older copy that
   answers) gets a 503 for that request even if Supabase would renew it, or say that the session is
   over, a moment later; the next request asks again. For how long it counts, and which refusals are
-  asked for again all the same, is in auth's `CLAUDE.md` (*A renewal that Supabase refuses in `proxy.ts` is not asked for again* and
-  *The limits that stay*).
+  asked for again all the same, is in auth's `CLAUDE.md` (*A renewal that Supabase refuses in
+  `proxy.ts` is not asked for again* and *The limits that stay*).
 - The back link of `/login` names the site `next` belongs to and goes to its root (not the page,
   which may be private); `src/lib/sites.ts` reads the names from `SITES` in `public/nav.js`, so
   its entries keep their one-line form.
